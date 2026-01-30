@@ -1,0 +1,17 @@
+# PyTorch CUDA 版本 (适用于 CUDA 12.1)
+# 如果您的 CUDA 版本不同，请访问 https://pytorch.org/ 获取对应版本
+torch>=2.0.0
+torchvision>=0.15.0
+torchaudio>=2.0.0
+
+# Sentence Transformers (用于 BGE-M3 模型)
+sentence-transformers>=2.2.0
+
+# BERTopic (用于主题聚类)
+bertopic>=0.15.0
+
+# 数据处理
+numpy>=1.24.0
+
+# 可选：如果需要使用 OpenAI 格式 API
+# openai>=1.0.0
