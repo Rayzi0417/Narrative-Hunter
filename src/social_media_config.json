@@ -1,0 +1,48 @@
+{
+  "telegram": {
+    "enabled": true,
+    "api_id": "",
+    "api_hash": "",
+    "session_string": "",
+    "channels": [
+      {"name": "财联社电报", "username": "cls_telegraph", "lang": "zh"},
+      {"name": "金十数据", "username": "jin10_news", "lang": "zh"},
+      {"name": "华尔街见闻", "username": "wallstreetcn", "lang": "zh"},
+      {"name": "DeepSeek AI", "username": "deepseek_ai", "lang": "en"}
+    ],
+    "max_messages_per_channel": 50,
+    "lookback_hours": 24
+  },
+  "twitter_rss": {
+    "enabled": true,
+    "nitter_instances": [
+      "https://nitter.privacydev.net",
+      "https://nitter.poast.org",
+      "https://nitter.woodland.cafe"
+    ],
+    "accounts": [
+      {"handle": "elonmusk", "name": "Elon Musk", "tags": ["AI", "Tesla", "SpaceX", "人形机器人"]},
+      {"handle": "sama", "name": "Sam Altman", "tags": ["AI", "OpenAI", "AGI"]},
+      {"handle": "JimFan92", "name": "Jim Fan (NVIDIA)", "tags": ["AI", "机器人", "具身智能"]},
+      {"handle": "kaboroevsky", "name": "Kaboro", "tags": ["AI", "量化"]},
+      {"handle": "RnijapRin", "name": "Rnijap", "tags": ["A股", "叙事交易"]}
+    ],
+    "max_tweets_per_account": 20,
+    "timeout_seconds": 15
+  },
+  "baidu_index": {
+    "enabled": true,
+    "cookie": "ab_jid=5dc0022cb5a8af166c0ddb14660b0a71635e; ab_jid_BFESS=5dc0022cb5a8af166c0ddb14660b0a71635e; BDUSS=DloUzhMcGZOLWdHVE9hVFB-YkhYaW5TQ1RkRkFOMFBIOGpGQ29ubGpoRmFTdjluSVFBQUFBJCQAAAAAAAAAAAEAAABQSlpoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFq912davddna; BAIDUID=7E5C8785829A80E32E20DCA802C69249:SL=0:NR=10:FG=1; MCITY=-%3A; H_WISE_SIDS=62325_62968_63194_63164_63241_63245_63264; BAIDUID_BFESS=7E5C8785829A80E32E20DCA802C69249:SL=0:NR=10:FG=1; H_WISE_SIDS_BFESS=62325_62968_63194_63164_63241_63245_63264; H_PS_PSSID=63144_64989_65242_65361_65619_65640_65732_65752_65759_65785_65792_65842_65866_65893_65848_65928_65952_65967_65959_65998_65392_66004; BAIDU_WISE_UID=wapp_1761888860023_209; ZFY=zCpLipDXZe2U4Td5aH72L7tF9p:A5YnuNxXvPqzaQPlE:C; __bid_n=195e27b7a2749129e71ade; bdindexid=pbr8qu780af7slkppufa3sn106; SIGNIN_UC=70a2711cf1d3d9b1a82d2f87d633bd8a05207262255qVlfW%2Bt2EhoIyf9fNIBuY0dIuhIDLdTJzxkot9EUXqpDmU6yg7Yp8qQFLb2BuXUOLtfGFD48LsZrMpBRW9Bny1%2Bn0i3h4k8Nr3dQx%2BVe31HXUgiqQk3blOcEStDlA0hWokCYLchVNGLdd4r4gXZUR7x6sGQaXaU%2BioWuXQHY1agzcJ%2Bn4GNdU9aipSYkf9qtjeNW7NVYf2Lr%2FrhMWs7dBUqgE3gqHuOT8sb9JhYrm9Cib%2FpV4hFdcOEdj7PZy%2B4VKyv1QyaFcEYhkUFzrjWqVvPY9L8Vla0RH%2FlLod58oFw%3D92289006780668669166519539081068; ab_bid=258c7e79d7397ba62f22288fe587548ddf84; ab_sr=1.0.1_ODdjMjQ4YmY4NzdiMDJmOWUyNjk2NGE2YjRlZjk5ZGRmZGZhY2JjZDE5NTViYTcyNGM3OTFhMmJhZTU5ZGY0ODJiZjBmNjNkYWQ2YTMzMWQwZGQzZTMyMzcwMzI2Yzc0YTllZGI0MmY0Y2Q2Y2I3MjA1MThjMDQ3NzJhYzg1YjVhMmJiNDQwN2FhM2JjYjExODgzNmU3ZTM2YzVmNThhYw=="
+  },
+  "rss_feeds": {
+    "enabled": true,
+    "feeds": [
+      {"name": "36kr", "url": "https://36kr.com/feed", "lang": "zh", "tags": ["科技", "创投"]},
+      {"name": "CoinDesk", "url": "https://www.coindesk.com/arc/outboundfeeds/rss/", "lang": "en", "tags": ["加密", "区块链"]},
+      {"name": "TechCrunch", "url": "https://techcrunch.com/feed/", "lang": "en", "tags": ["科技", "AI"]},
+      {"name": "The Verge", "url": "https://www.theverge.com/rss/index.xml", "lang": "en", "tags": ["科技"]}
+    ],
+    "max_items_per_feed": 30,
+    "timeout_seconds": 15
+  }
+}

@@ -277,28 +277,237 @@ class PortfolioSimulator:
         
         return True
     
-    def check_stop_loss(self) -> List[Dict]:
+    def check_stop_loss(self, ndw_scores: Dict[str, float] = None,
+                        narrative_stages: Dict[str, str] = None) -> List[Dict]:
         """
-        检查止损条件
+        全面止损止盈检查引擎
         
-        返回需要止损的持仓列表
+        五重保护机制:
+        1. 硬止损: 亏损 ≥ 7% 立即清仓
+        2. 时间止损: 持仓 ≥ 5天无盈利则清仓
+        3. NDW预警止损: NDW > 0.6 减仓50%, > 0.8 清仓
+        4. 移动止盈: 从最高点回撤 > 50% 则卖出
+        5. 阶段止损: 叙事进入退潮/死亡期则减仓
+        
+        Args:
+            ndw_scores: {叙事名: NDW分数}
+            narrative_stages: {叙事名: 阶段名}
+            
+        Returns:
+            需要操作的持仓列表
         """
         stop_loss_list = []
+        ndw_scores = ndw_scores or {}
+        narrative_stages = narrative_stages or {}
+        
+        today = datetime.now()
         
         for code, pos in self.positions.items():
-            # 1. 亏损止损
+            # ======= 1. 硬止损 (7%) =======
             if pos.profit_loss_pct <= -self.stop_loss_pct * 100:
                 stop_loss_list.append({
                     'code': code,
                     'name': pos.name,
-                    'reason': f'亏损止损: {pos.profit_loss_pct:.1f}%',
-                    'type': 'loss'
+                    'reason': f'🔴 硬止损: 亏损{pos.profit_loss_pct:.1f}% > {self.stop_loss_pct*100:.0f}%',
+                    'type': 'hard_stop',
+                    'action': 'SELL_ALL',
+                    'priority': 1
+                })
+                continue  # 硬止损优先级最高，不再检查其他条件
+            
+            # ======= 2. 时间止损 (5天) =======
+            if pos.entry_date:
+                try:
+                    entry = datetime.strptime(pos.entry_date, '%Y-%m-%d')
+                    holding_days = (today - entry).days
+                    if holding_days >= self.time_stop_days and pos.profit_loss_pct <= 0:
+                        stop_loss_list.append({
+                            'code': code,
+                            'name': pos.name,
+                            'reason': f'⏰ 时间止损: 持仓{holding_days}天未盈利',
+                            'type': 'time_stop',
+                            'action': 'SELL_ALL',
+                            'priority': 2
+                        })
+                        continue
+                except:
+                    pass
+            
+            # ======= 3. NDW预警止损 =======
+            ndw = ndw_scores.get(pos.narrative, 0)
+            if ndw > 0.8:
+                stop_loss_list.append({
+                    'code': code,
+                    'name': pos.name,
+                    'reason': f'🔴 NDW红色预警: {ndw:.2f} > 0.8，叙事断裂',
+                    'type': 'ndw_danger',
+                    'action': 'SELL_ALL',
+                    'priority': 1
+                })
+                continue
+            elif ndw > 0.6:
+                stop_loss_list.append({
+                    'code': code,
+                    'name': pos.name,
+                    'reason': f'🟠 NDW橙色预警: {ndw:.2f} > 0.6，减仓50%',
+                    'type': 'ndw_warning',
+                    'action': 'REDUCE_50',
+                    'priority': 3
                 })
             
-            # 2. 时间止损（简化：这里无法真正计算天数，仅示意）
-            # TODO: 需要记录建仓日期并计算持仓天数
+            # ======= 4. 移动止盈（从最高盈利回撤>50%）=======
+            # 追踪最高价（通过 max_price 字段）
+            max_profit_pct = getattr(pos, '_max_profit_pct', pos.profit_loss_pct)
+            if pos.profit_loss_pct > max_profit_pct:
+                pos._max_profit_pct = pos.profit_loss_pct
+                max_profit_pct = pos.profit_loss_pct
+            
+            if max_profit_pct > 10:  # 曾经盈利>10%才启动移动止盈
+                drawdown_from_peak = max_profit_pct - pos.profit_loss_pct
+                if drawdown_from_peak > max_profit_pct * 0.5:  # 从最高点回撤>50%
+                    stop_loss_list.append({
+                        'code': code,
+                        'name': pos.name,
+                        'reason': f'📉 移动止盈: 从最高{max_profit_pct:.1f}%回撤至{pos.profit_loss_pct:.1f}%',
+                        'type': 'trailing_stop',
+                        'action': 'SELL_ALL',
+                        'priority': 2
+                    })
+            
+            # ======= 5. 阶段止损 =======
+            stage = narrative_stages.get(pos.narrative, '')
+            if stage in ['退潮期', '死亡期']:
+                stop_loss_list.append({
+                    'code': code,
+                    'name': pos.name,
+                    'reason': f'⚠️ 阶段止损: {pos.narrative}已进入{stage}',
+                    'type': 'stage_stop',
+                    'action': 'REDUCE_50' if stage == '退潮期' else 'SELL_ALL',
+                    'priority': 3
+                })
+            
+            # ======= 目标止盈 (20%) =======
+            if pos.profit_loss_pct >= 20:
+                stop_loss_list.append({
+                    'code': code,
+                    'name': pos.name,
+                    'reason': f'🎯 目标止盈: 盈利{pos.profit_loss_pct:.1f}% ≥ 20%',
+                    'type': 'target_profit',
+                    'action': 'REDUCE_50',
+                    'priority': 4
+                })
+        
+        # 按优先级排序
+        stop_loss_list.sort(key=lambda x: x.get('priority', 99))
         
         return stop_loss_list
+    
+    # ==================== 仓位管理矩阵 (R1-R5) ====================
+    
+    def calculate_position_size(self, signal_score: float, market_cycle: str,
+                                 risk_level: str = 'R3', 
+                                 leader_score: float = 0) -> Dict:
+        """
+        仓位管理矩阵 - 综合计算建议仓位
+        
+        输入:
+        - signal_score: 信号强度 (0-1)
+        - market_cycle: 情绪周期 (冰点期/启动期/发酵期/高潮期/退潮期/混沌期)
+        - risk_level: 风险等级 (R1-R5)
+        - leader_score: 龙头评分 (0-100)
+        
+        输出:
+        - 建议仓位百分比和分批计划
+        
+        仓位矩阵:
+        Signal/Cycle | 启动期 | 发酵期 | 高潮期 | 混沌期
+        强(>0.5)     |  40%   |  60%   |  30%   |  20%
+        标准(>0.3)   |  35%   |  50%   |  20%   |  10%
+        参考(>0.15)  |  20%   |  30%   |  10%   |   5%
+        弱(<0.15)    |   0%   |   0%   |   0%   |   0%
+        
+        风险调整因子:
+        R1(低风险): ×1.2
+        R2(中低): ×1.1
+        R3(中): ×1.0
+        R4(高): ×0.5
+        R5(极端): ×0 (禁止开仓)
+        """
+        # 周期不允许开仓
+        if market_cycle in ['冰点期', '退潮期']:
+            return {
+                'position_pct': 0,
+                'position_amount': 0,
+                'base_pct': 0,
+                'signal_label': '无信号',
+                'risk_level': risk_level,
+                'risk_factor': 0,
+                'leader_bonus': 0,
+                'market_cycle': market_cycle,
+                'batch_plan': [],
+                'reason': f'{market_cycle}不允许开仓',
+                'risk_adjusted': True
+            }
+        
+        # 查询仓位矩阵
+        matrix = {
+            '启动期': {0.5: 0.40, 0.3: 0.35, 0.15: 0.20},
+            '发酵期': {0.5: 0.60, 0.3: 0.50, 0.15: 0.30},
+            '高潮期': {0.5: 0.30, 0.3: 0.20, 0.15: 0.10},
+            '混沌期': {0.5: 0.20, 0.3: 0.10, 0.15: 0.05},
+        }
+        
+        cycle_matrix = matrix.get(market_cycle, matrix['混沌期'])
+        
+        # 确定基础仓位
+        base_pct = 0
+        signal_label = '无信号'
+        if signal_score >= 0.5:
+            base_pct = cycle_matrix[0.5]
+            signal_label = '强信号'
+        elif signal_score >= 0.3:
+            base_pct = cycle_matrix[0.3]
+            signal_label = '标准信号'
+        elif signal_score >= 0.15:
+            base_pct = cycle_matrix[0.15]
+            signal_label = '参考信号'
+        
+        # 风险调整因子
+        risk_factors = {
+            'R1': 1.2, 'R2': 1.1, 'R3': 1.0, 'R4': 0.5, 'R5': 0
+        }
+        risk_factor = risk_factors.get(risk_level, 1.0)
+        
+        # 龙头加成 (龙头评分>70可加成10%)
+        leader_bonus = 0.10 if leader_score > 70 else 0
+        
+        # 最终仓位
+        final_pct = min(base_pct * risk_factor + leader_bonus, self.max_position)
+        
+        # 分批建仓计划 (50% - 30% - 20%)
+        batch_plan = []
+        if final_pct > 0:
+            batch_plan = [
+                {'batch': 1, 'ratio': 0.50, 'amount_pct': final_pct * 0.50, 
+                 'condition': '确认龙头，首次建仓'},
+                {'batch': 2, 'ratio': 0.30, 'amount_pct': final_pct * 0.30,
+                 'condition': '缩量回调不破5日线，加仓'},
+                {'batch': 3, 'ratio': 0.20, 'amount_pct': final_pct * 0.20,
+                 'condition': '放量突破前高，满仓'}
+            ]
+        
+        return {
+            'position_pct': round(final_pct, 4),
+            'position_amount': round(self.total_value * final_pct, 2),
+            'base_pct': base_pct,
+            'signal_label': signal_label,
+            'risk_level': risk_level,
+            'risk_factor': risk_factor,
+            'leader_bonus': leader_bonus,
+            'market_cycle': market_cycle,
+            'batch_plan': batch_plan,
+            'reason': f'{signal_label}×{market_cycle}={base_pct*100:.0f}% ×R{risk_level[-1]}风控={final_pct*100:.1f}%'
+        }
     
     # ==================== 状态查询 ====================
     

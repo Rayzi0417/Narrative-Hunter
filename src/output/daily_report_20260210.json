@@ -1,0 +1,136 @@
+{
+  "date": "2026-02-10",
+  "start_time": "2026-02-10T15:42:11.670192",
+  "phases": {
+    "pre": {
+      "phase": "pre",
+      "timestamp": "2026-02-10T15:42:11.670192",
+      "modules": {
+        "social_media": {
+          "status": "ok",
+          "total_messages": 122,
+          "source_stats": {
+            "telegram": 37,
+            "twitter": 0,
+            "rss": 85
+          },
+          "top_items": [
+            {
+              "source": "rss",
+              "channel": "TechCrunch",
+              "title": "The first signs of burnout are coming from the people who em"
+            },
+            {
+              "source": "rss",
+              "channel": "CoinDesk",
+              "title": "Bitcoin’s U.S. demand signal flickers back after crash"
+            },
+            {
+              "source": "rss",
+              "channel": "CoinDesk",
+              "title": "Bitcoin rebound has hit a wall at $71,000 with sentiment at "
+            },
+            {
+              "source": "rss",
+              "channel": "TechCrunch",
+              "title": "Tem raises $75M to remake electricity markets using AI"
+            },
+            {
+              "source": "rss",
+              "channel": "TechCrunch",
+              "title": "India makes Aadhaar more ubiquitous, but critics say securit"
+            }
+          ]
+        },
+        "global_briefing": {
+          "status": "ok",
+          "summary": "",
+          "us_highlights": 0,
+          "commodity_highlights": 0
+        },
+        "ignition_monitor": {
+          "status": "ok",
+          "signals_count": 3,
+          "signals": [
+            {
+              "narrative": "AI算力",
+              "score": 40,
+              "trigger": "keyword_spike",
+              "severity": "info"
+            },
+            {
+              "narrative": "低空经济",
+              "score": 40,
+              "trigger": "keyword_spike",
+              "severity": "info"
+            },
+            {
+              "narrative": "商业航天",
+              "score": 35,
+              "trigger": "keyword_spike",
+              "severity": "info"
+            }
+          ]
+        },
+        "ah_mapper": {
+          "status": "ok",
+          "total_pairs": 0,
+          "deep_discount_count": 0
+        }
+      }
+    },
+    "market": {
+      "phase": "market",
+      "timestamp": "2026-02-10T15:44:19.250099",
+      "modules": {
+        "realtime_analysis": {
+          "status": "ok",
+          "narratives": [
+            "文化传媒",
+            "化工材料",
+            "互联网",
+            "通信设备",
+            "装修建材",
+            "家电行业"
+          ],
+          "market_overview": {
+            "limit_up_count": 51,
+            "interpretation": "🟡 市场正常，结构性机会"
+          }
+        },
+        "leader_detector": {
+          "status": "ok",
+          "leaders_count": 0,
+          "top_leaders": []
+        }
+      }
+    },
+    "post": {
+      "phase": "post",
+      "timestamp": "2026-02-10T15:44:19.686590",
+      "modules": {
+        "portfolio": {
+          "status": "ok",
+          "total_value": 1000000.0,
+          "total_pnl_pct": 0.0,
+          "position_count": 0,
+          "alerts_count": 0,
+          "alerts": []
+        },
+        "second_wave": {
+          "status": "ok",
+          "candidates_count": 1,
+          "candidates": [
+            {
+              "code": "002506",
+              "name": "协鑫集成",
+              "recommendation": "Avoid - 条件不足",
+              "score": 16.0
+            }
+          ]
+        }
+      }
+    }
+  },
+  "end_time": "2026-02-10T15:44:24.199825"
+}

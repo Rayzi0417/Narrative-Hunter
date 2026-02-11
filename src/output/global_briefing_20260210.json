@@ -1,0 +1,224 @@
+{
+  "date": "20260210",
+  "timestamp": "2026-02-10T11:45:42.027318",
+  "global_moves": [
+    {
+      "name": "道琼斯",
+      "symbol": ".DJI",
+      "market": "US_INDEX",
+      "change_pct": 0.04,
+      "price": 50135.8711,
+      "is_significant": false
+    },
+    {
+      "name": "纳斯达克",
+      "symbol": ".IXIC",
+      "market": "US_INDEX",
+      "change_pct": 0.9,
+      "price": 23238.6699,
+      "is_significant": false
+    },
+    {
+      "name": "标普500",
+      "symbol": ".INX",
+      "market": "US_INDEX",
+      "change_pct": 0.47,
+      "price": 6964.8198,
+      "is_significant": false
+    },
+    {
+      "name": "英伟达",
+      "symbol": "NVDA",
+      "market": "US_STOCK",
+      "change_pct": 2.5,
+      "price": 190.04,
+      "is_significant": false
+    },
+    {
+      "name": "特斯拉",
+      "symbol": "TSLA",
+      "market": "US_STOCK",
+      "change_pct": 1.51,
+      "price": 417.32,
+      "is_significant": false
+    },
+    {
+      "name": "苹果",
+      "symbol": "AAPL",
+      "market": "US_STOCK",
+      "change_pct": -1.26,
+      "price": 274.62,
+      "is_significant": false
+    },
+    {
+      "name": "微软",
+      "symbol": "MSFT",
+      "market": "US_STOCK",
+      "change_pct": 3.11,
+      "price": 413.6,
+      "is_significant": true
+    },
+    {
+      "name": "谷歌",
+      "symbol": "GOOGL",
+      "market": "US_STOCK",
+      "change_pct": 0.45,
+      "price": 324.32,
+      "is_significant": false
+    },
+    {
+      "name": "AMD",
+      "symbol": "AMD",
+      "market": "US_STOCK",
+      "change_pct": 3.63,
+      "price": 216.0,
+      "is_significant": true
+    },
+    {
+      "name": "恒生指数",
+      "symbol": "HSI",
+      "market": "HK_INDEX",
+      "change_pct": 0,
+      "price": 0.0,
+      "is_significant": false
+    },
+    {
+      "name": "恒生科技",
+      "symbol": "HSTECH",
+      "market": "HK_INDEX",
+      "change_pct": 0,
+      "price": 0.0,
+      "is_significant": false
+    },
+    {
+      "name": "黄金",
+      "symbol": "AU0",
+      "market": "COMMODITY",
+      "change_pct": 3.29,
+      "price": 1125.94,
+      "is_significant": true
+    },
+    {
+      "name": "白银",
+      "symbol": "AG0",
+      "market": "COMMODITY",
+      "change_pct": 11.03,
+      "price": 20873.0,
+      "is_significant": true
+    },
+    {
+      "name": "原油",
+      "symbol": "SC0",
+      "market": "COMMODITY",
+      "change_pct": -1.19,
+      "price": 464.2,
+      "is_significant": false
+    },
+    {
+      "name": "铜",
+      "symbol": "CU0",
+      "market": "COMMODITY",
+      "change_pct": 1.74,
+      "price": 101840.0,
+      "is_significant": false
+    },
+    {
+      "name": "铝",
+      "symbol": "AL0",
+      "market": "COMMODITY",
+      "change_pct": 0.97,
+      "price": 23540.0,
+      "is_significant": false
+    }
+  ],
+  "significant_count": 4,
+  "ashare_briefing": [
+    {
+      "category": "大宗商品",
+      "title": "白银 上涨11.0%",
+      "detail": "价格: 20873.00, 涨跌幅: +11.03%",
+      "impact": "A股贵金属板块受益",
+      "sectors": [
+        "贵金属"
+      ],
+      "stocks": [
+        "盛达资源",
+        "兴业矿业"
+      ],
+      "sentiment": "利好",
+      "importance": "高"
+    },
+    {
+      "category": "美股",
+      "title": "AMD(AMD) 大涨3.6%",
+      "detail": "价格: 216.00, 涨跌幅: +3.63%",
+      "impact": "A股半导体, AI算力板块可能受益",
+      "sectors": [
+        "半导体",
+        "AI算力"
+      ],
+      "stocks": [
+        "海光信息",
+        "景嘉微"
+      ],
+      "sentiment": "利好",
+      "importance": "中"
+    },
+    {
+      "category": "大宗商品",
+      "title": "黄金 上涨3.3%",
+      "detail": "价格: 1125.94, 涨跌幅: +3.29%",
+      "impact": "A股黄金板块受益",
+      "sectors": [
+        "黄金"
+      ],
+      "stocks": [
+        "山东黄金",
+        "紫金矿业",
+        "中金黄金"
+      ],
+      "sentiment": "利好",
+      "importance": "高"
+    },
+    {
+      "category": "美股",
+      "title": "微软(MSFT) 大涨3.1%",
+      "detail": "价格: 413.60, 涨跌幅: +3.11%",
+      "impact": "A股AI应用, 云计算板块可能受益",
+      "sectors": [
+        "AI应用",
+        "云计算"
+      ],
+      "stocks": [
+        "金山办公",
+        "用友网络"
+      ],
+      "sentiment": "利好",
+      "importance": "中"
+    },
+    {
+      "category": "LLM综合分析",
+      "title": "全球异动A股映射（AI分析）",
+      "detail": "利好 贵金属: 紫金矿业, 银泰资源, 山东黄金 | 利好 半导体: 中芯国际, 韦尔股份, 寒武纪 | 利好 软件服务: 金山软件, 用友网络, 金山办公",
+      "impact": "A/H映射: 中芯国际(0081)→中芯国际, 腾讯控股(0700)→腾讯控股",
+      "sectors": [
+        "贵金属",
+        "半导体",
+        "软件服务"
+      ],
+      "stocks": [
+        "紫金矿业",
+        "银泰资源",
+        "山东黄金",
+        "中芯国际",
+        "韦尔股份",
+        "寒武纪",
+        "金山软件",
+        "用友网络",
+        "金山办公"
+      ],
+      "sentiment": "",
+      "importance": "高"
+    }
+  ]
+}

@@ -16,6 +16,18 @@ os.environ['HTTPS_PROXY'] = PROXY_URL
 os.environ['http_proxy'] = PROXY_URL
 os.environ['https_proxy'] = PROXY_URL
 
+# 国内站点不走代理（直连）
+NO_PROXY_DOMAINS = (
+    "eastmoney.com,push2.eastmoney.com,push2his.eastmoney.com,"
+    "sina.com,sina.com.cn,sinaimg.cn,"
+    "10jqka.com.cn,hexun.com,cninfo.com.cn,"
+    "xueqiu.com,cls.cn,futunn.com,"
+    "baidu.com,index.baidu.com,miao.baidu.com,"
+    "*.eastmoney.com,*.sina.com,*.sina.com.cn,*.baidu.com"
+)
+os.environ['NO_PROXY'] = NO_PROXY_DOMAINS
+os.environ['no_proxy'] = NO_PROXY_DOMAINS
+
 # ==================== HuggingFace 离线模式 ====================
 # 如果模型已缓存，使用离线模式避免网络请求
 os.environ['HF_HUB_OFFLINE'] = '1'
@@ -42,6 +54,7 @@ CHINA_DOMAINS = [
     'xueqiu.com',  # 雪球
     'cls.cn',  # 财联社
     'futunn.com',  # 富途
+    'baidu.com', 'index.baidu.com', 'miao.baidu.com',  # 百度指数
 ]
 
 def _is_china_domain(url):

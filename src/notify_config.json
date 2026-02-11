@@ -1,0 +1,25 @@
+{
+  "telegram_bot": {
+    "enabled": true,
+    "bot_token": "8240783770:AAFf1rszBMkYVJ_8BrH0GnTckHIVF6H3X5M",
+    "chat_id": "7379591665",
+    "username": "@Rayzi007",
+    "parse_mode": "HTML"
+  },
+  "wechat_serverchan": {
+    "enabled": false,
+    "send_key": "",
+    "note": "从 https://sct.ftqq.com 获取 SendKey"
+  },
+  "wechat_pushplus": {
+    "enabled": false,
+    "token": "",
+    "note": "从 https://www.pushplus.plus 获取 token"
+  },
+  "schedule": {
+    "pre_market": "08:30",
+    "market": "10:00",
+    "post_market": "15:30",
+    "enabled": true
+  }
+}

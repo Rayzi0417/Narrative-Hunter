@@ -42,9 +42,16 @@ logger = logging.getLogger(__name__)
 
 
 class NarrativeDiscovery:
-    """叙事发现器"""
+    """叙事发现器（LLM增强版）"""
     
-    def __init__(self):
+    def __init__(self, use_llm: bool = True):
+        """
+        Args:
+            use_llm: 是否启用LLM辅助（默认开启，不可用时自动降级）
+        """
+        self.use_llm = use_llm
+        self._llm = None
+        
         # 概念板块关键词映射（扩展）
         self.narrative_keywords = {
             '商业航天': ['航天', '卫星', '火箭', '星链', '太空'],
@@ -267,6 +274,21 @@ class NarrativeDiscovery:
             {'name': '固态电池', 'source': '预定义', 'change_pct': 1.2, 'heat_score': 3, 'heat_level': 'medium'},
         ]
     
+    @property
+    def llm(self):
+        """懒加载LLM接口"""
+        if self._llm is None and self.use_llm:
+            try:
+                from src.llm_interface import get_llm
+                self._llm = get_llm()
+                if not self._llm.is_available():
+                    logger.info("LLM不可用，叙事发现将使用纯规则模式")
+                    self._llm = None
+            except Exception as e:
+                logger.warning(f"LLM加载失败: {e}")
+                self._llm = None
+        return self._llm
+    
     def _is_valid_narrative(self, name: str) -> bool:
         """判断是否是有效的叙事（过滤掉地域、ST等）"""
         invalid_patterns = [
@@ -284,32 +306,74 @@ class NarrativeDiscovery:
         """
         从财经新闻发现叙事
         
-        这是发现"正在形成"的叙事的来源
+        优先使用LLM分析新闻提取叙事（更智能），
+        LLM不可用时降级为关键词匹配模式。
         """
         logger.info("从财经新闻发现叙事...")
         
         try:
             # 获取财经新闻
-            df = ak.stock_news_em(symbol="财经导读")
+            titles = []
+            df = None
+            
+            try:
+                df = ak.stock_news_em(symbol="财经导读")
+            except:
+                pass
             
             if df is None or df.empty:
-                # 备用：获取个股新闻汇总
                 try:
                     df = ak.news_cctv()
                 except:
-                    logger.warning("获取新闻数据失败")
-                    return []
+                    pass
             
-            # 提取标题关键词
-            titles = []
-            if '新闻标题' in df.columns:
-                titles = df['新闻标题'].tolist()[:50]
-            elif '标题' in df.columns:
-                titles = df['标题'].tolist()[:50]
-            elif 'title' in df.columns:
-                titles = df['title'].tolist()[:50]
+            if df is not None and not df.empty:
+                for col in ['新闻标题', '标题', 'title']:
+                    if col in df.columns:
+                        titles = df[col].tolist()[:50]
+                        break
             
-            # 统计关键词
+            if not titles:
+                logger.warning("获取新闻数据失败")
+                return []
+            
+            logger.info(f"  获取到 {len(titles)} 条新闻")
+            
+            # ===== 方案1: LLM智能分析（优先）=====
+            if self.llm is not None:
+                try:
+                    logger.info("  使用LLM分析新闻...")
+                    digest = self.llm.news_digest(titles[:20])
+                    
+                    narratives = []
+                    for n in digest.get('narratives', []):
+                        name = n.get('name', '')
+                        if name and self._is_valid_narrative(name):
+                            importance = n.get('importance', '中')
+                            heat_map = {'高': 'high', '中': 'medium', '低': 'low'}
+                            narratives.append({
+                                'name': name,
+                                'source': 'LLM新闻分析',
+                                'sentiment': n.get('sentiment', '中性'),
+                                'importance': importance,
+                                'heat_level': heat_map.get(importance, 'medium'),
+                                'mention_count': len(n.get('related_news', [])),
+                            })
+                    
+                    # 同时提取关键事件
+                    key_events = digest.get('key_events', [])
+                    if key_events:
+                        logger.info(f"  LLM发现关键事件:")
+                        for evt in key_events[:3]:
+                            logger.info(f"    • {evt.get('event', '')} → {evt.get('sectors', [])}")
+                    
+                    if narratives:
+                        logger.info(f"  [OK] LLM从新闻发现 {len(narratives)} 个叙事")
+                        return narratives[:top_n]
+                except Exception as e:
+                    logger.warning(f"  LLM分析失败，降级为关键词模式: {e}")
+            
+            # ===== 方案2: 关键词匹配模式（降级）=====
             keyword_counts = Counter()
             for title in titles:
                 for narrative, keywords in self.narrative_keywords.items():
@@ -318,10 +382,9 @@ class NarrativeDiscovery:
                             keyword_counts[narrative] += 1
                             break
             
-            # 转换为叙事列表
             narratives = []
             for narrative, count in keyword_counts.most_common(top_n):
-                if count >= 2:  # 至少出现2次
+                if count >= 2:
                     narratives.append({
                         'name': narrative,
                         'source': '新闻热词',
@@ -465,38 +528,60 @@ class NarrativeDiscovery:
         """
         获取叙事相关的股票标的
         
-        从概念板块成分股中获取
+        优先从概念板块成分股获取，失败时用LLM推理
         """
         logger.info(f"获取叙事 [{narrative_name}] 的相关股票...")
         
+        # 方案1: 概念板块成分股（精确数据）
         try:
-            # 获取概念板块成分股
             df = ak.stock_board_concept_cons_em(symbol=narrative_name)
             
-            if df is None or df.empty:
-                logger.warning(f"未找到 {narrative_name} 的成分股")
-                return []
-            
-            # 按涨幅排序
-            if '涨跌幅' in df.columns:
-                df = df.sort_values('涨跌幅', ascending=False)
-            
-            stocks = []
-            for i, row in df.head(max_stocks).iterrows():
-                stocks.append({
-                    'code': str(row.get('代码', '')),
-                    'name': row.get('名称', ''),
-                    'price': float(row.get('最新价', 0)) if pd.notna(row.get('最新价')) else 0,
-                    'change_pct': float(row.get('涨跌幅', 0)) if pd.notna(row.get('涨跌幅')) else 0,
-                    'narrative': narrative_name
-                })
-            
-            logger.info(f"找到 {len(stocks)} 只相关股票")
-            return stocks
+            if df is not None and not df.empty:
+                if '涨跌幅' in df.columns:
+                    df = df.sort_values('涨跌幅', ascending=False)
+                
+                stocks = []
+                for i, row in df.head(max_stocks).iterrows():
+                    stocks.append({
+                        'code': str(row.get('代码', '')),
+                        'name': row.get('名称', ''),
+                        'price': float(row.get('最新价', 0)) if pd.notna(row.get('最新价')) else 0,
+                        'change_pct': float(row.get('涨跌幅', 0)) if pd.notna(row.get('涨跌幅')) else 0,
+                        'narrative': narrative_name
+                    })
+                
+                logger.info(f"找到 {len(stocks)} 只相关股票（板块成分股）")
+                return stocks
             
         except Exception as e:
             logger.warning(f"获取成分股失败: {e}")
-            return []
+        
+        # 方案2: LLM推理标的（降级方案）
+        if self.llm is not None:
+            try:
+                logger.info(f"  使用LLM推理 [{narrative_name}] 相关标的...")
+                mapping = self.llm.narrative_to_stocks(narrative_name)
+                
+                if mapping.top_picks:
+                    stocks = []
+                    for pick in mapping.top_picks[:max_stocks]:
+                        stocks.append({
+                            'code': '',  # LLM不一定给代码
+                            'name': pick,
+                            'price': 0,
+                            'change_pct': 0,
+                            'narrative': narrative_name,
+                            'source': 'LLM推理',
+                            'supply_chain': mapping.supply_chain,
+                            'logic': mapping.logic
+                        })
+                    logger.info(f"  LLM推理出 {len(stocks)} 只标的: {mapping.top_picks}")
+                    return stocks
+            except Exception as e:
+                logger.warning(f"  LLM推理失败: {e}")
+        
+        logger.warning(f"未找到 {narrative_name} 的相关股票")
+        return []
 
 
 def test_discovery():

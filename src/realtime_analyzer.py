@@ -1,5 +1,5 @@
 """
-实时数据分析器 - 获取今日真实数据并按叙事分组分析
+实时数据分析器 - 获取今日真实数据并按叙事分组分析（LLM增强版）
 """
 import sys
 sys.stdout.reconfigure(encoding='utf-8')
@@ -9,14 +9,19 @@ import pandas as pd
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
 import json
+import logging
 
 from data_cache import get_cache, DataCache
 
+logger = logging.getLogger(__name__)
+
 class RealtimeAnalyzer:
-    """实时数据分析器"""
+    """实时数据分析器（LLM增强版）"""
     
-    def __init__(self):
+    def __init__(self, use_llm: bool = True):
         self.cache = get_cache()
+        self.use_llm = use_llm
+        self._llm = None
         self.trade_date = datetime.now().strftime('%Y%m%d')
         self.narratives = {}  # 存储发现的叙事
         
@@ -49,6 +54,21 @@ class RealtimeAnalyzer:
         
         # 拉萨系营业部
         self.lhasa_branches = ['拉萨', '西藏', '东方财富拉萨']
+    
+    @property
+    def llm(self):
+        """懒加载LLM接口"""
+        if self._llm is None and self.use_llm:
+            try:
+                from llm_interface import get_llm
+                self._llm = get_llm()
+                if not self._llm.is_available():
+                    logger.info("LLM不可用，将使用纯规则模式")
+                    self._llm = None
+            except Exception as e:
+                logger.warning(f"LLM加载失败: {e}")
+                self._llm = None
+        return self._llm
     
     def fetch_limit_up_stocks(self) -> pd.DataFrame:
         """获取今日涨停股（带缓存）"""
@@ -510,6 +530,30 @@ class RealtimeAnalyzer:
         else:
             indicators['action'] = '观察中'
         
+        # ===== LLM增强：叙事阶段精确分类 =====
+        if self.llm is not None:
+            try:
+                stage_result = self.llm.classify_narrative_stage(narrative, {
+                    '涨停家数': len(stocks),
+                    '最高连板': max_continuous,
+                    '热度评分': indicators['heat_score'],
+                    '龙头股': stocks[0]['name'] if stocks else '无',
+                })
+                
+                if stage_result.stage:
+                    indicators['llm_stage'] = stage_result.stage
+                    indicators['llm_evidence'] = stage_result.evidence
+                    indicators['llm_risk_factors'] = stage_result.risk_factors
+                    indicators['llm_next_trigger'] = stage_result.next_stage_trigger
+                    indicators['llm_confidence'] = stage_result.confidence
+                    
+                    # 如果LLM判断与规则判断不一致，记录差异
+                    if stage_result.stage != indicators['stage']:
+                        indicators['stage_divergence'] = True
+                        indicators['stage_note'] = f"规则: {indicators['stage']} vs LLM: {stage_result.stage}"
+            except Exception as e:
+                logger.debug(f"LLM阶段分类失败: {e}")
+        
         return indicators
     
     def run_analysis(self) -> Dict:
@@ -673,7 +717,40 @@ class RealtimeAnalyzer:
         else:
             print("  未从涨停股中识别出明显叙事")
         
-        # 6. 缓存统计
+        # 6. LLM增强分析
+        if self.llm is not None and narratives:
+            print("\n" + "=" * 60)
+            print("🤖 LLM深度分析")
+            print("=" * 60)
+            
+            # 6a. 产业链推理（对热度最高的叙事）
+            top_narratives = sorted(
+                results['narratives'].items(),
+                key=lambda x: x[1]['indicators']['heat_score'],
+                reverse=True
+            )[:3]
+            
+            for name, data in top_narratives:
+                try:
+                    print(f"\n  🔗 [{name}] 产业链分析:")
+                    mapping = self.llm.narrative_to_stocks(name)
+                    if mapping.supply_chain:
+                        for chain in mapping.supply_chain:
+                            layer = chain.get('layer', '?')
+                            desc = chain.get('description', '')
+                            companies = chain.get('companies', [])
+                            print(f"    {layer}: {desc} → {companies}")
+                        data['llm_supply_chain'] = mapping.supply_chain
+                        data['llm_top_picks'] = mapping.top_picks
+                        data['llm_logic'] = mapping.logic
+                except Exception as e:
+                    print(f"    分析失败: {e}")
+            
+            results['llm_available'] = True
+        else:
+            results['llm_available'] = False
+        
+        # 7. 缓存统计
         print("\n" + "=" * 60)
         print("💾 数据缓存状态")
         print("=" * 60)

@@ -129,6 +129,81 @@ class DataCache:
             )
         ''')
         
+        # ==================== 模拟持仓相关表 ====================
+        
+        # 模拟账户元数据表
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS portfolio_meta (
+                account_id TEXT PRIMARY KEY,
+                account_name TEXT NOT NULL,
+                initial_capital REAL NOT NULL,
+                cash REAL NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        ''')
+        
+        # 持仓表 (当前活跃持仓)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS portfolio_positions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id TEXT NOT NULL,
+                stock_code TEXT NOT NULL,
+                stock_name TEXT NOT NULL,
+                narrative TEXT DEFAULT '',
+                shares INTEGER NOT NULL,
+                avg_cost REAL NOT NULL,
+                current_price REAL DEFAULT 0,
+                entry_date TEXT NOT NULL,
+                last_update TEXT NOT NULL,
+                max_price REAL DEFAULT 0,
+                max_profit_pct REAL DEFAULT 0,
+                batch_stage INTEGER DEFAULT 1,
+                notes TEXT DEFAULT '',
+                UNIQUE(account_id, stock_code)
+            )
+        ''')
+        
+        # 交易记录表
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS portfolio_trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id TEXT NOT NULL,
+                trade_date TEXT NOT NULL,
+                stock_code TEXT NOT NULL,
+                stock_name TEXT NOT NULL,
+                action TEXT NOT NULL,
+                shares INTEGER NOT NULL,
+                price REAL NOT NULL,
+                amount REAL NOT NULL,
+                narrative TEXT DEFAULT '',
+                reason TEXT DEFAULT '',
+                signal_score REAL DEFAULT 0,
+                risk_level TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+        ''')
+        
+        # 每日快照表 (记录每日账户状态)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS portfolio_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id TEXT NOT NULL,
+                snapshot_date TEXT NOT NULL,
+                cash REAL NOT NULL,
+                position_value REAL NOT NULL,
+                total_value REAL NOT NULL,
+                total_pnl REAL NOT NULL,
+                total_pnl_pct REAL NOT NULL,
+                position_count INTEGER NOT NULL,
+                position_ratio REAL NOT NULL,
+                positions_json TEXT DEFAULT '[]',
+                alerts_json TEXT DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                UNIQUE(account_id, snapshot_date)
+            )
+        ''')
+        
         conn.commit()
         conn.close()
     
@@ -357,6 +432,182 @@ class DataCache:
             'reason': row[11]
         } for row in rows]
     
+    # ==================== 模拟持仓 CRUD ====================
+    
+    def save_portfolio_meta(self, account_id: str, account_name: str,
+                            initial_capital: float, cash: float):
+        """保存/更新账户元数据"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        now = datetime.now().isoformat()
+        cursor.execute('''
+            INSERT OR REPLACE INTO portfolio_meta
+            (account_id, account_name, initial_capital, cash, created_at, updated_at)
+            VALUES (?, ?, ?, ?, COALESCE(
+                (SELECT created_at FROM portfolio_meta WHERE account_id = ?), ?
+            ), ?)
+        ''', (account_id, account_name, initial_capital, cash, account_id, now, now))
+        conn.commit()
+        conn.close()
+    
+    def get_portfolio_meta(self, account_id: str) -> Optional[Dict]:
+        """获取账户元数据"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        cursor.execute('SELECT * FROM portfolio_meta WHERE account_id = ?', (account_id,))
+        row = cursor.fetchone()
+        conn.close()
+        if row:
+            return {
+                'account_id': row[0], 'account_name': row[1],
+                'initial_capital': row[2], 'cash': row[3],
+                'created_at': row[4], 'updated_at': row[5]
+            }
+        return None
+    
+    def save_position(self, account_id: str, position: Dict):
+        """保存/更新单个持仓"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        cursor.execute('''
+            INSERT OR REPLACE INTO portfolio_positions
+            (account_id, stock_code, stock_name, narrative, shares, avg_cost,
+             current_price, entry_date, last_update, max_price, max_profit_pct,
+             batch_stage, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            account_id,
+            position['stock_code'], position['stock_name'],
+            position.get('narrative', ''),
+            position['shares'], position['avg_cost'],
+            position.get('current_price', 0),
+            position['entry_date'], position.get('last_update', datetime.now().strftime('%Y-%m-%d')),
+            position.get('max_price', 0), position.get('max_profit_pct', 0),
+            position.get('batch_stage', 1), position.get('notes', '')
+        ))
+        conn.commit()
+        conn.close()
+    
+    def get_positions(self, account_id: str) -> List[Dict]:
+        """获取账户所有活跃持仓"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT stock_code, stock_name, narrative, shares, avg_cost,
+                   current_price, entry_date, last_update, max_price, max_profit_pct,
+                   batch_stage, notes
+            FROM portfolio_positions WHERE account_id = ?
+        ''', (account_id,))
+        rows = cursor.fetchall()
+        conn.close()
+        return [{
+            'stock_code': r[0], 'stock_name': r[1], 'narrative': r[2],
+            'shares': r[3], 'avg_cost': r[4], 'current_price': r[5],
+            'entry_date': r[6], 'last_update': r[7], 'max_price': r[8],
+            'max_profit_pct': r[9], 'batch_stage': r[10], 'notes': r[11]
+        } for r in rows]
+    
+    def delete_position(self, account_id: str, stock_code: str):
+        """删除持仓（清仓时）"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        cursor.execute('''
+            DELETE FROM portfolio_positions 
+            WHERE account_id = ? AND stock_code = ?
+        ''', (account_id, stock_code))
+        conn.commit()
+        conn.close()
+    
+    def save_trade(self, account_id: str, trade: Dict):
+        """保存交易记录"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        cursor.execute('''
+            INSERT INTO portfolio_trades
+            (account_id, trade_date, stock_code, stock_name, action, shares,
+             price, amount, narrative, reason, signal_score, risk_level, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            account_id,
+            trade.get('trade_date', datetime.now().strftime('%Y-%m-%d')),
+            trade['stock_code'], trade['stock_name'],
+            trade['action'], trade['shares'],
+            trade['price'], trade['amount'],
+            trade.get('narrative', ''), trade.get('reason', ''),
+            trade.get('signal_score', 0), trade.get('risk_level', ''),
+            datetime.now().isoformat()
+        ))
+        conn.commit()
+        conn.close()
+    
+    def get_trades(self, account_id: str, days: int = 30) -> List[Dict]:
+        """获取交易记录"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        since = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
+        cursor.execute('''
+            SELECT trade_date, stock_code, stock_name, action, shares,
+                   price, amount, narrative, reason, signal_score, risk_level, created_at
+            FROM portfolio_trades 
+            WHERE account_id = ? AND trade_date >= ?
+            ORDER BY created_at DESC
+        ''', (account_id, since))
+        rows = cursor.fetchall()
+        conn.close()
+        return [{
+            'trade_date': r[0], 'stock_code': r[1], 'stock_name': r[2],
+            'action': r[3], 'shares': r[4], 'price': r[5], 'amount': r[6],
+            'narrative': r[7], 'reason': r[8], 'signal_score': r[9],
+            'risk_level': r[10], 'created_at': r[11]
+        } for r in rows]
+    
+    def save_snapshot(self, account_id: str, snapshot: Dict):
+        """保存每日快照"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        cursor.execute('''
+            INSERT OR REPLACE INTO portfolio_snapshots
+            (account_id, snapshot_date, cash, position_value, total_value,
+             total_pnl, total_pnl_pct, position_count, position_ratio,
+             positions_json, alerts_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            account_id,
+            snapshot['snapshot_date'],
+            snapshot['cash'], snapshot['position_value'],
+            snapshot['total_value'], snapshot['total_pnl'],
+            snapshot['total_pnl_pct'], snapshot['position_count'],
+            snapshot['position_ratio'],
+            json.dumps(snapshot.get('positions', []), ensure_ascii=False),
+            json.dumps(snapshot.get('alerts', []), ensure_ascii=False),
+            datetime.now().isoformat()
+        ))
+        conn.commit()
+        conn.close()
+    
+    def get_snapshots(self, account_id: str, days: int = 30) -> List[Dict]:
+        """获取历史快照"""
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        since = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
+        cursor.execute('''
+            SELECT snapshot_date, cash, position_value, total_value,
+                   total_pnl, total_pnl_pct, position_count, position_ratio,
+                   positions_json, alerts_json
+            FROM portfolio_snapshots
+            WHERE account_id = ? AND snapshot_date >= ?
+            ORDER BY snapshot_date ASC
+        ''', (account_id, since))
+        rows = cursor.fetchall()
+        conn.close()
+        return [{
+            'snapshot_date': r[0], 'cash': r[1], 'position_value': r[2],
+            'total_value': r[3], 'total_pnl': r[4], 'total_pnl_pct': r[5],
+            'position_count': r[6], 'position_ratio': r[7],
+            'positions': json.loads(r[8]) if r[8] else [],
+            'alerts': json.loads(r[9]) if r[9] else []
+        } for r in rows]
+    
     def get_cache_stats(self) -> Dict:
         """获取缓存统计信息"""
         conn = sqlite3.connect(self.db_path)
@@ -366,7 +617,9 @@ class DataCache:
         
         # 统计各表数据量
         tables = ['data_cache', 'narratives', 'limit_up_stocks', 'lhb_data', 
-                  'concept_boards', 'trading_signals']
+                  'concept_boards', 'trading_signals',
+                  'portfolio_meta', 'portfolio_positions', 'portfolio_trades',
+                  'portfolio_snapshots']
         
         for table in tables:
             cursor.execute(f'SELECT COUNT(*) FROM {table}')
