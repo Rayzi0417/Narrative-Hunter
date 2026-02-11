@@ -1,17 +1,32 @@
-# PyTorch CUDA 版本 (适用于 CUDA 12.1)
-# 如果您的 CUDA 版本不同，请访问 https://pytorch.org/ 获取对应版本
-torch>=2.0.0
-torchvision>=0.15.0
-torchaudio>=2.0.0
+# ==================== 叙事猎人系统依赖 ====================
 
-# Sentence Transformers (用于 BGE-M3 模型)
-sentence-transformers>=2.2.0
+# 核心数据
+akshare>=1.12.0          # A股数据接口（涨停池/概念板块/行情等）
+pandas>=2.0.0            # 数据分析
+numpy>=1.24.0            # 数值计算
 
-# BERTopic (用于主题聚类)
-bertopic>=0.15.0
+# 网络请求
+requests>=2.28.0         # HTTP请求（热点聚合器等）
+feedparser>=6.0.0        # RSS订阅解析
 
-# 数据处理
-numpy>=1.24.0
+# UI
+streamlit>=1.28.0        # Web界面
 
-# 可选：如果需要使用 OpenAI 格式 API
-# openai>=1.0.0
+# 数据持久化
+# sqlite3 (内置)        # 缓存和数据存储
+
+# LLM 接口
+# openai>=1.0.0         # DeepSeek API（兼容OpenAI格式）
+
+# Telegram (可选)
+# telethon>=1.36.0      # Telegram频道监听
+
+# PyTorch + NLP (可选，用于高级NLP任务)
+# torch>=2.0.0
+# sentence-transformers>=2.2.0
+# bertopic>=0.15.0
+
+# 未来: Multi-Agent框架 (P1阶段)
+# langgraph>=0.2.0
+# langchain>=0.3.0
+# crawl4ai>=0.4.0       # AI驱动的网页爬取

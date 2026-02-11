@@ -294,34 +294,104 @@ class NarrativeKnowledgeGraph:
     
     # ==================== 3. 叙事→个股映射 ====================
     
+    def _fetch_concept_stocks_akshare(self, concept: str) -> List[Dict]:
+        """
+        通过 akshare 获取同花顺概念板块的真实成分股
+        
+        优先使用此方法（真实数据），失败后降级到 LLM 推理。
+        """
+        try:
+            import akshare as ak
+            
+            # 方法1: stock_board_concept_cons_ths (同花顺概念成分股)
+            try:
+                df = ak.stock_board_concept_cons_ths(symbol=concept)
+                if df is not None and not df.empty:
+                    stocks = []
+                    for _, row in df.head(30).iterrows():
+                        code = str(row.get('代码', '')).strip()
+                        name = str(row.get('名称', '')).strip()
+                        if code and name:
+                            stocks.append({
+                                'code': code,
+                                'name': name,
+                                'relevance': 0.95,
+                                'source': 'akshare_ths',
+                            })
+                    if stocks:
+                        logger.info(f"  ✅ akshare成分股[{concept}]: {len(stocks)}只")
+                        return stocks
+            except Exception as e1:
+                logger.debug(f"  stock_board_concept_cons_ths 不可用: {e1}")
+            
+            # 方法2: stock_board_concept_cons_em (东财概念成分股)
+            try:
+                df = ak.stock_board_concept_cons_em(symbol=concept)
+                if df is not None and not df.empty:
+                    stocks = []
+                    for _, row in df.head(30).iterrows():
+                        code = str(row.get('代码', '')).strip()
+                        name = str(row.get('名称', '')).strip()
+                        if code and name:
+                            stocks.append({
+                                'code': code,
+                                'name': name,
+                                'relevance': 0.9,
+                                'source': 'akshare_em',
+                            })
+                    if stocks:
+                        logger.info(f"  ✅ akshare成分股(东财)[{concept}]: {len(stocks)}只")
+                        return stocks
+            except Exception as e2:
+                logger.debug(f"  stock_board_concept_cons_em 不可用: {e2}")
+        
+        except ImportError:
+            pass
+        
+        return []
+    
     def get_stocks_for_concept(self, concept: str, use_llm: bool = True) -> List[Dict]:
         """
         获取概念板块的成分股
         
-        策略:
-        1. 先查本地缓存
-        2. 缓存没有则调用 DeepSeek 推理
-        3. 推理结果保存到缓存（下次直接用）
+        三级降级策略:
+        1. 先查本地缓存 (毫秒级)
+        2. 缓存miss → 调 akshare 获取真实成分股 (秒级，准确率高)
+        3. akshare 也失败 → 调 DeepSeek LLM 推理 (秒级，准确率一般)
+        4. 结果保存到缓存（下次直接用）
         
         Returns:
             [{'code': '688256', 'name': '寒武纪', 'relevance': 0.9}, ...]
         """
-        # 查缓存
+        # === 第1级: 查本地缓存 ===
         if concept in self._stock_map:
             cached = self._stock_map[concept]
-            # 检查缓存时效（30天）
+            # 检查缓存时效（7天 for akshare数据，30天 for LLM数据）
             if cached.get('updated'):
                 try:
                     updated = datetime.fromisoformat(cached['updated'])
-                    if (datetime.now() - updated).days < 30:
+                    source = cached.get('data_source', 'llm')
+                    max_age = 7 if source == 'akshare' else 30
+                    if (datetime.now() - updated).days < max_age:
                         return cached.get('stocks', [])
                 except:
                     pass
         
+        # === 第2级: akshare 真实数据 ===
+        stocks = self._fetch_concept_stocks_akshare(concept)
+        if stocks:
+            self._stock_map[concept] = {
+                'stocks': stocks,
+                'updated': datetime.now().isoformat(),
+                'data_source': 'akshare',
+            }
+            self._save_stock_cache()
+            return stocks
+        
+        # === 第3级: DeepSeek LLM 推理 (降级方案) ===
         if not use_llm:
             return []
         
-        # 用 DeepSeek 推理
         if self.ds_llm and self.ds_llm.is_available():
             try:
                 import re
@@ -342,15 +412,54 @@ class NarrativeKnowledgeGraph:
                         self._stock_map[concept] = {
                             'stocks': stocks,
                             'updated': datetime.now().isoformat(),
+                            'data_source': 'llm',
                         }
                         self._save_stock_cache()
                         
-                        logger.info(f"知识图谱: [{concept}] 映射 {len(stocks)} 只股票")
+                        logger.info(f"知识图谱(LLM): [{concept}] 映射 {len(stocks)} 只股票")
                         return stocks
             except Exception as e:
                 logger.warning(f"股票映射推理失败: {e}")
         
         return []
+    
+    def batch_prefill_stocks(self, concepts: List[str] = None, max_count: int = 20):
+        """
+        批量预填充概念→成分股的映射 (优先使用akshare)
+        
+        适合在启动时或定时任务中调用。
+        """
+        if concepts is None:
+            # 取最常用的概念
+            concepts = self._concept_list[:max_count]
+        
+        filled = 0
+        for concept in concepts:
+            if concept in self._stock_map:
+                cached = self._stock_map[concept]
+                if cached.get('updated'):
+                    try:
+                        updated = datetime.fromisoformat(cached['updated'])
+                        if (datetime.now() - updated).days < 3:
+                            continue  # 缓存新鲜，跳过
+                    except:
+                        pass
+            
+            stocks = self._fetch_concept_stocks_akshare(concept)
+            if stocks:
+                self._stock_map[concept] = {
+                    'stocks': stocks,
+                    'updated': datetime.now().isoformat(),
+                    'data_source': 'akshare',
+                }
+                filled += 1
+                time.sleep(0.5)  # 避免请求过快
+        
+        if filled > 0:
+            self._save_stock_cache()
+            logger.info(f"批量预填充: {filled}/{len(concepts)} 个概念的成分股已更新")
+        
+        return filled
     
     def get_stocks_for_narrative(self, narrative_keywords: List[str]) -> List[Dict]:
         """
