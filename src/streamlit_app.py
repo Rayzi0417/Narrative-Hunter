@@ -594,21 +594,22 @@ def render_narrative_analysis():
 # ==================== 引爆点监控页面 ====================
 
 def render_ignition_monitor():
-    """渲染引爆点监控页面"""
-    st.markdown("# 🔥 叙事引爆点监控")
-    st.markdown("*实时扫描新闻流，识别叙事关键词突变*")
+    """渲染引爆点监控页面 (v2.0: 14平台 + 60叙事 + 跨平台共振)"""
+    st.markdown("# 🔥 叙事引爆点监控 v2.0")
+    st.markdown("*14平台热点聚合 + 60叙事关键词 + 跨平台共振检测*")
     
-    col1, col2 = st.columns([1, 3])
+    col1, col2, col3 = st.columns([1, 1, 2])
     with col1:
         use_llm = st.checkbox("启用LLM增强", value=False, key="ign_llm")
+    with col2:
+        st.caption("微博/知乎/头条/东财/新浪/澎湃/36氪等")
     
-    if st.button("🔍 扫描引爆点", type="primary"):
-        with st.spinner("正在扫描新闻流 + 社交媒体..."):
+    if st.button("🔍 扫描引爆点 (多源)", type="primary"):
+        with st.spinner("正在扫描14平台热点 + 60叙事关键词匹配..."):
             try:
                 from ignition_monitor import IgnitionMonitor
                 monitor = IgnitionMonitor(use_llm=use_llm)
                 signals = monitor.run_scan()
-                # 保存到 session + 缓存
                 signal_data = [
                     {'narrative': s.narrative, 'trigger_type': s.trigger_type,
                      'trigger_detail': s.trigger_detail, 'severity': s.severity,
@@ -617,15 +618,16 @@ def render_ignition_monitor():
                     for s in signals
                 ]
                 st.session_state['ignition_signals'] = signal_data
+                st.session_state['ignition_kw_count'] = len(monitor.narrative_keywords)
                 cache = get_data_cache()
                 cache.save_cached_data('ui_ignition_signals',
                                       datetime.now().strftime('%Y%m%d'),
                                       pd.DataFrame(signal_data) if signal_data else pd.DataFrame(),
                                       expire_hours=24)
-                
                 if signals:
-                    st.success(f"发现 {len(signals)} 个引爆点信号!")
-                    # 推送预警
+                    critical = sum(1 for s in signals if s.severity == 'critical')
+                    warning = sum(1 for s in signals if s.severity == 'warning')
+                    st.success(f"发现 {len(signals)} 个引爆点信号! (🔴严重{critical} 🟠警告{warning})")
                     try:
                         from notifier import Notifier
                         notifier = Notifier()
@@ -638,7 +640,7 @@ def render_ignition_monitor():
             except Exception as e:
                 st.error(f"扫描失败: {e}")
     
-    # 从缓存加载 (刷新不丢失)
+    # 从缓存加载
     signal_data = st.session_state.get('ignition_signals')
     if not signal_data:
         cache = get_data_cache()
@@ -648,33 +650,47 @@ def render_ignition_monitor():
             st.session_state['ignition_signals'] = signal_data
     
     if signal_data:
-        st.markdown(f"### 扫描结果 ({len(signal_data)} 个信号)")
-        for s in signal_data:
-            severity = s.get('severity', 'info') if isinstance(s, dict) else getattr(s, 'severity', 'info')
-            severity_colors = {'critical': '🔴', 'warning': '🟠', 'info': '🟢'}
-            icon = severity_colors.get(severity, '❓')
-            
-            narrative = s.get('narrative', '') if isinstance(s, dict) else s.narrative
-            trigger_type = s.get('trigger_type', '') if isinstance(s, dict) else s.trigger_type
-            trigger_detail = s.get('trigger_detail', '') if isinstance(s, dict) else s.trigger_detail
-            score = s.get('score', 0) if isinstance(s, dict) else s.score
-            related_stocks = s.get('related_stocks', []) if isinstance(s, dict) else s.related_stocks
-            related_news = s.get('related_news', []) if isinstance(s, dict) else s.related_news
-            
-            with st.container():
-                cols = st.columns([1, 2, 1, 1])
-                cols[0].markdown(f"### {icon} {narrative}")
-                cols[1].markdown(f"**{trigger_type}**: {trigger_detail}")
-                cols[2].metric("评分", f"{score:.0f}/100")
-                cols[3].markdown(f"严重性: {severity}")
-                
-                if related_stocks:
-                    stocks_str = ', '.join(related_stocks[:5]) if isinstance(related_stocks, list) else str(related_stocks)
-                    st.markdown(f"*相关标的: {stocks_str}*")
-                if related_news:
-                    news_str = related_news[0] if isinstance(related_news, list) and related_news else str(related_news)
-                    st.markdown(f"*关联新闻: {news_str}*")
-                st.markdown("---")
+        # 分级Tab展示
+        critical_s = [s for s in signal_data if s.get('severity') == 'critical']
+        warning_s = [s for s in signal_data if s.get('severity') == 'warning']
+        info_s = [s for s in signal_data if s.get('severity') == 'info']
+        
+        tab_c, tab_w, tab_i = st.tabs([
+            f"🔴 严重 ({len(critical_s)})",
+            f"🟠 警告 ({len(warning_s)})",
+            f"🟢 信息 ({len(info_s)})"
+        ])
+        
+        for tab, sigs in [(tab_c, critical_s), (tab_w, warning_s), (tab_i, info_s)]:
+            with tab:
+                if not sigs:
+                    st.info("无此级别信号")
+                    continue
+                for s in sigs:
+                    severity = s.get('severity', 'info')
+                    icon = {'critical': '🔴', 'warning': '🟠', 'info': '🟢'}.get(severity, '❓')
+                    narrative = s.get('narrative', '')
+                    trigger_detail = s.get('trigger_detail', '')
+                    score = s.get('score', 0)
+                    related_stocks = s.get('related_stocks', [])
+                    related_news = s.get('related_news', [])
+                    
+                    with st.container():
+                        cols = st.columns([2, 3, 1])
+                        cols[0].markdown(f"### {icon} {narrative}")
+                        cols[1].markdown(f"**触发**: {trigger_detail}")
+                        cols[2].metric("评分", f"{score:.0f}/100")
+                        
+                        detail_parts = []
+                        if related_stocks:
+                            stocks_str = ', '.join(related_stocks[:5]) if isinstance(related_stocks, list) else str(related_stocks)
+                            detail_parts.append(f"📈 相关标的: {stocks_str}")
+                        if related_news:
+                            news_str = related_news[0] if isinstance(related_news, list) and related_news else str(related_news)
+                            detail_parts.append(f"📰 关联新闻: {news_str}")
+                        if detail_parts:
+                            st.markdown("  \n".join(detail_parts))
+                        st.markdown("---")
 
 
 # ==================== 龙头识别页面 ====================
@@ -1403,10 +1419,11 @@ def render_settings():
         st.markdown("### 🔧 模块状态")
         
         modules = [
-            ("narrative_data_engine", "🎯 叙事数据引擎v2"),
+            ("narrative_data_engine", "🎯 叙事数据引擎v2 (60叙事+5源NV)"),
+            ("hot_news_aggregator", "📡 多平台热点聚合器 (14平台)"),
             ("portfolio_tracker", "💼 持仓跟踪器"),
-            ("realtime_analyzer", "🔍 实时分析器"),
-            ("ignition_monitor", "🔥 引爆点监控"),
+            ("realtime_analyzer", "🔍 实时分析器v2 (60叙事)"),
+            ("ignition_monitor", "🔥 引爆点监控v2 (跨平台共振)"),
             ("leader_detector", "🏆 龙头识别"),
             ("social_media_fetcher", "🌐 社交媒体"),
             ("background_monitor", "🔄 后台监听服务"),
@@ -1416,6 +1433,7 @@ def render_settings():
             ("ah_stock_mapper", "🔀 AH股映射"),
             ("signal_calculator", "📊 信号计算器"),
             ("llm_interface", "🧠 LLM接口(本地+DeepSeek)"),
+            ("narrative_knowledge_graph", "🗺️ 叙事知识图谱"),
         ]
         
         for mod_name, display_name in modules:

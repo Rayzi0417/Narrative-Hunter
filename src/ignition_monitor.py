@@ -1,21 +1,23 @@
 # -*- coding: utf-8 -*-
 """
-叙事引爆点监控模块
-==================
+叙事引爆点监控模块 v2.0
+========================
 实时扫描快讯流 + 关键词突变检测 + 引爆点预警
 
-核心思路:
-1. 定期拉取财经快讯/新闻流
-2. 用LLM提取事件→叙事映射
-3. 对比历史基线，检测关键词突然爆发
-4. 结合市场数据（涨停、龙虎榜），综合判断引爆点
-5. 生成预警信号
+数据来源 (v2.0):
+- HotNewsAggregator: 14平台热点聚合 (~300条)
+- akshare: 东方财富/CCTV等财经快讯
+- 社交媒体: Telegram/RSS
+
+关键词覆盖 (v2.0):
+- 自动从 NARRATIVE_KNOWLEDGE (60叙事) 加载关键词
+- 不再使用硬编码的13个叙事
 
 引爆点判定条件（任一满足即触发）:
 - 突变检测: 某叙事关键词频次环比增长 > 200%
 - 龙头确认: 某叙事出现首板涨停 + 关键词热度上升
 - 政策催化: LLM识别到重大政策利好 + 情绪分>80
-- 游资介入: 知名游资席位出现在叙事相关标的
+- 跨平台共振: 同一叙事在3+平台同时出现
 """
 
 import sys
@@ -43,6 +45,21 @@ import pandas as pd
 from data_cache import get_cache
 
 logger = logging.getLogger(__name__)
+
+# 从 NARRATIVE_KNOWLEDGE 加载60叙事关键词
+try:
+    from narrative_data_engine import NARRATIVE_KNOWLEDGE
+    HAS_NK = True
+except ImportError:
+    HAS_NK = False
+    NARRATIVE_KNOWLEDGE = {}
+
+# 热点聚合器
+try:
+    from hot_news_aggregator import HotNewsAggregator
+    HAS_HOT_NEWS = True
+except ImportError:
+    HAS_HOT_NEWS = False
 
 # 可选: 社交媒体数据
 try:
@@ -119,27 +136,42 @@ class IgnitionMonitor:
         self._social_fetcher = None
         self.use_social_media = use_social_media and HAS_SOCIAL_MEDIA
         
-        # 预定义叙事关键词字典（用于快速匹配）
-        self.narrative_keywords = {
-            '商业航天': ['航天', '卫星', '火箭', '星链', '太空', '发射', '轨道'],
-            'AI算力': ['算力', 'AI', '人工智能', 'GPU', '芯片', '大模型', 'DeepSeek', 'ChatGPT', 'Qwen'],
-            '低空经济': ['低空', 'eVTOL', '无人机', '飞行汽车', '空管', '通航'],
-            '固态电池': ['固态电池', '电解质', '全固态', '能量密度'],
-            '人形机器人': ['机器人', '人形', '具身智能', '灵巧手', 'Optimus', '特斯拉机器人'],
-            '数据要素': ['数据资产', '数据交易', '数据确权', '数据要素'],
-            '国产替代': ['国产替代', '自主可控', '信创', '卡脖子'],
-            '新能源车': ['新能源车', '电动车', '充电桩', '智能驾驶', '自动驾驶'],
-            '医药创新': ['创新药', '生物医药', 'GLP-1', '减肥药', '基因编辑'],
-            '黄金避险': ['黄金', '金价', '避险', '央行购金'],
-            '量子科技': ['量子', '量子计算', '量子通信', '量子芯片'],
-            '可控核聚变': ['核聚变', '可控核聚变', '聚变能', 'ITER', '仿星器'],
-            '脑机接口': ['脑机', 'Neuralink', '脑机接口', '神经接口'],
-        }
+        # 热点聚合器
+        self._hot_agg = None
+        
+        # 从 NARRATIVE_KNOWLEDGE 自动构建关键词字典 (60叙事)
+        self.narrative_keywords = self._build_keywords_from_knowledge()
         
         # 突变阈值
         self.SPIKE_THRESHOLD = 2.0     # 环比增长 > 200% 视为突变
         self.CRITICAL_SCORE = 80       # 评分 > 80 为 critical
         self.WARNING_SCORE = 50        # 评分 > 50 为 warning
+    
+    def _build_keywords_from_knowledge(self) -> Dict[str, List[str]]:
+        """从 NARRATIVE_KNOWLEDGE 自动构建关键词字典"""
+        if HAS_NK and NARRATIVE_KNOWLEDGE:
+            kw_dict = {}
+            for name, info in NARRATIVE_KNOWLEDGE.items():
+                keywords = list(info.get('keywords', []))
+                # 叙事名称本身也作为关键词
+                if name not in keywords:
+                    keywords.append(name)
+                kw_dict[name] = keywords
+            logger.info(f"从NARRATIVE_KNOWLEDGE加载 {len(kw_dict)} 个叙事关键词")
+            return kw_dict
+        
+        # fallback: 硬编码基本叙事
+        logger.warning("NARRATIVE_KNOWLEDGE不可用，使用内置基本叙事")
+        return {
+            'AI算力': ['算力', 'AI', '人工智能', 'GPU', '大模型', 'DeepSeek'],
+            '低空经济': ['低空', 'eVTOL', '无人机', '飞行汽车'],
+            '人形机器人': ['机器人', '人形', '具身智能'],
+            '商业航天': ['航天', '卫星', '火箭', '星链'],
+            '固态电池': ['固态电池', '电解质', '全固态'],
+            '新能源车': ['新能源车', '电动车', '充电桩'],
+            '黄金避险': ['黄金', '金价', '避险'],
+            '半导体': ['半导体', '芯片', '晶圆', '光刻'],
+        }
     
     @property
     def llm(self):
@@ -165,116 +197,125 @@ class IgnitionMonitor:
                 self._social_fetcher = None
         return self._social_fetcher
     
+    @property
+    def hot_aggregator(self):
+        """懒加载热点聚合器"""
+        if self._hot_agg is None and HAS_HOT_NEWS:
+            try:
+                self._hot_agg = HotNewsAggregator()
+            except Exception as e:
+                logger.warning(f"热点聚合器初始化失败: {e}")
+        return self._hot_agg
+    
     # ==================== Step 1: 获取快讯流 ====================
     
-    def fetch_news_flow(self, max_items: int = 100) -> List[Dict]:
+    def fetch_news_flow(self, max_items: int = 500) -> List[Dict]:
         """
-        获取最新财经快讯流
+        获取最新快讯流 (v2.0: 14平台 + akshare + 社交媒体)
         
         数据来源:
-        1. 东方财富快讯 (akshare)
-        2. CCTV新闻 (akshare)
-        3. 财联社快讯 (akshare)
+        1. HotNewsAggregator: 14平台热点聚合 (主力, ~300条)
+        2. akshare: 东方财富/CCTV 等财经快讯 (补充)
+        3. 社交媒体: Telegram/RSS (补充)
         """
-        print(f"📰 拉取财经快讯流...")
+        print(f"📰 拉取多源快讯流 (v2.0)...")
         all_news = []
+        seen_titles = set()  # 去重
         
-        # 来源1: 东方财富快讯
+        def _add_news(title, time_str='', source='', url=''):
+            """去重添加"""
+            t = title.strip()
+            if t and len(t) > 5 and t not in seen_titles:
+                seen_titles.add(t)
+                all_news.append({
+                    'title': t, 'time': time_str,
+                    'source': source, 'url': url
+                })
+        
+        # === 来源1: HotNewsAggregator (主力) ===
+        if self.hot_aggregator is not None:
+            try:
+                items = self.hot_aggregator.fetch_all(use_cache=True)
+                if items:
+                    for item in items:
+                        _add_news(item.title, source=item.source, url=getattr(item, 'url', ''))
+                    print(f"  ✅ 多平台热点聚合: {len(items)} 条 → 去重后 {len(all_news)} 条")
+            except Exception as e:
+                print(f"  ❌ 热点聚合失败: {e}")
+        
+        # === 来源2: akshare 财经快讯 (补充) ===
+        ak_count = 0
+        # 东方财富快讯
         try:
             df = ak.stock_news_em(symbol="财经导读")
             if df is not None and not df.empty:
-                title_col = None
-                for col in ['新闻标题', '标题', 'title']:
-                    if col in df.columns:
-                        title_col = col
-                        break
-                time_col = None
-                for col in ['发布时间', '时间', 'datetime']:
-                    if col in df.columns:
-                        time_col = col
-                        break
-                
+                title_col = next((c for c in ['新闻标题', '标题', 'title'] if c in df.columns), None)
+                time_col = next((c for c in ['发布时间', '时间', 'datetime'] if c in df.columns), None)
                 if title_col:
-                    for _, row in df.head(max_items // 2).iterrows():
-                        all_news.append({
-                            'title': str(row[title_col]),
-                            'time': str(row[time_col]) if time_col else '',
-                            'source': '东方财富'
-                        })
-                    print(f"  ✅ 东方财富: {len(all_news)} 条")
-        except Exception as e:
-            print(f"  ❌ 东方财富快讯失败: {e}")
-        
-        # 来源2: CCTV新闻
-        try:
-            df = ak.news_cctv()
-            if df is not None and not df.empty:
-                title_col = None
-                for col in ['title', '标题']:
-                    if col in df.columns:
-                        title_col = col
-                        break
-                
-                if title_col:
-                    count_before = len(all_news)
-                    for _, row in df.head(max_items // 3).iterrows():
-                        all_news.append({
-                            'title': str(row[title_col]),
-                            'time': str(row.get('date', '')),
-                            'source': 'CCTV'
-                        })
-                    print(f"  ✅ CCTV: {len(all_news) - count_before} 条")
-        except Exception as e:
-            print(f"  ❌ CCTV新闻失败: {e}")
-        
-        # 来源3: 尝试东方财富个股新闻
-        try:
-            df = ak.stock_info_global_em()
-            if df is not None and not df.empty:
-                title_col = None
-                for col in ['标题', 'title', '摘要']:
-                    if col in df.columns:
-                        title_col = col
-                        break
-                
-                if title_col:
-                    count_before = len(all_news)
-                    for _, row in df.head(max_items // 3).iterrows():
-                        all_news.append({
-                            'title': str(row[title_col]),
-                            'time': str(row.get('时间', '')),
-                            'source': '全球资讯'
-                        })
-                    print(f"  ✅ 全球资讯: {len(all_news) - count_before} 条")
+                    before = len(all_news)
+                    for _, row in df.head(50).iterrows():
+                        _add_news(str(row[title_col]),
+                                  str(row[time_col]) if time_col else '',
+                                  '东方财富快讯')
+                    ak_count += len(all_news) - before
         except:
             pass
         
-        # 来源4: 社交媒体 (Telegram + Twitter + RSS)
+        # CCTV新闻
+        try:
+            df = ak.news_cctv()
+            if df is not None and not df.empty:
+                title_col = next((c for c in ['title', '标题'] if c in df.columns), None)
+                if title_col:
+                    before = len(all_news)
+                    for _, row in df.head(30).iterrows():
+                        _add_news(str(row[title_col]),
+                                  str(row.get('date', '')), 'CCTV')
+                    ak_count += len(all_news) - before
+        except:
+            pass
+        
+        # 全球资讯
+        try:
+            df = ak.stock_info_global_em()
+            if df is not None and not df.empty:
+                title_col = next((c for c in ['标题', 'title', '摘要'] if c in df.columns), None)
+                if title_col:
+                    before = len(all_news)
+                    for _, row in df.head(30).iterrows():
+                        _add_news(str(row[title_col]),
+                                  str(row.get('时间', '')), '全球资讯')
+                    ak_count += len(all_news) - before
+        except:
+            pass
+        
+        if ak_count > 0:
+            print(f"  ✅ akshare财经快讯: {ak_count} 条 (去重后新增)")
+        
+        # === 来源3: 社交媒体 ===
         if self.social_fetcher is not None:
             try:
                 social_news = self.social_fetcher.to_news_list()
                 if social_news:
-                    count_before = len(all_news)
+                    before = len(all_news)
                     for item in social_news:
-                        all_news.append({
-                            'title': item.get('title', ''),
-                            'time': item.get('time', ''),
-                            'source': item.get('source', 'social_media'),
-                            'url': item.get('url', ''),
-                            'lang': item.get('lang', 'zh'),
-                        })
-                    added = len(all_news) - count_before
-                    print(f"  ✅ 社交媒体(TG/X/RSS): {added} 条")
+                        _add_news(item.get('title', ''),
+                                  item.get('time', ''),
+                                  item.get('source', 'social_media'),
+                                  item.get('url', ''))
+                    added = len(all_news) - before
+                    if added > 0:
+                        print(f"  ✅ 社交媒体(TG/RSS): {added} 条")
             except Exception as e:
                 print(f"  ❌ 社交媒体获取失败: {e}")
         
-        print(f"  📊 共获取 {len(all_news)} 条快讯")
+        print(f"  📊 共获取 {len(all_news)} 条快讯 (去重后)")
         
         # 缓存新闻
         if all_news:
             df = pd.DataFrame(all_news)
             self.cache.save_cached_data('news_flow', self.trade_date, df,
-                                       expire_hours=2, source='multi')
+                                       expire_hours=2, source='multi_v2')
         
         return all_news
     
@@ -282,7 +323,7 @@ class IgnitionMonitor:
     
     def extract_keywords(self, news_list: List[Dict]) -> Dict[str, List[str]]:
         """
-        从新闻中提取关键词并按叙事分组
+        从新闻中提取关键词并按叙事分组 (v2.0: 60叙事)
         
         Returns:
             {叙事名: [匹配的新闻标题列表]}
@@ -296,9 +337,41 @@ class IgnitionMonitor:
                 for kw in keywords:
                     if kw in title:
                         narrative_hits[narrative].append(title)
-                        break  # 每条新闻只匹配一次
+                        break  # 每条新闻每个叙事只匹配一次
         
         return dict(narrative_hits)
+    
+    def detect_cross_platform_resonance(self, news_list: List[Dict]) -> Dict[str, Dict]:
+        """
+        检测跨平台共振: 同一叙事在多个不同平台被提及
+        
+        Returns:
+            {叙事名: {'platforms': set, 'count': int, 'is_resonance': bool}}
+        """
+        narrative_platforms = defaultdict(lambda: {'platforms': set(), 'count': 0, 'titles': []})
+        
+        for news in news_list:
+            title = news.get('title', '')
+            source = news.get('source', '')
+            
+            for narrative, keywords in self.narrative_keywords.items():
+                for kw in keywords:
+                    if kw in title:
+                        narrative_platforms[narrative]['platforms'].add(source)
+                        narrative_platforms[narrative]['count'] += 1
+                        if len(narrative_platforms[narrative]['titles']) < 5:
+                            narrative_platforms[narrative]['titles'].append(title)
+                        break
+        
+        # 标记共振
+        result = {}
+        for narrative, data in narrative_platforms.items():
+            platform_count = len(data['platforms'])
+            data['is_resonance'] = platform_count >= 3
+            data['platform_count'] = platform_count
+            result[narrative] = data
+        
+        return result
     
     # ==================== Step 3: 关键词突变检测 ====================
     
@@ -493,9 +566,10 @@ class IgnitionMonitor:
     def generate_signals(self, 
                           spikes: List[KeywordBaseline],
                           news_hits: Dict[str, List[str]],
-                          confirmations: Dict[str, Dict]) -> List[IgnitionSignal]:
+                          confirmations: Dict[str, Dict],
+                          resonance: Dict[str, Dict] = None) -> List[IgnitionSignal]:
         """
-        综合所有信息生成引爆点信号
+        综合所有信息生成引爆点信号 (v2.0)
         
         评分规则:
         - 关键词突变: +30 (spike_ratio > 2)
@@ -503,8 +577,10 @@ class IgnitionMonitor:
         - 概念板块涨幅: +15 (>2%)
         - LLM情绪评分: +20 (>80)
         - 新闻数量密度: +10 (>5条)
+        - 跨平台共振: +15 (3+平台)  [v2.0新增]
         """
         signals = []
+        resonance = resonance or {}
         
         for spike in spikes:
             if not spike.is_spike and spike.current_count < 3:
@@ -513,6 +589,7 @@ class IgnitionMonitor:
             narrative = spike.keyword
             confirm = confirmations.get(narrative, {})
             news_titles = news_hits.get(narrative, [])
+            res = resonance.get(narrative, {})
             
             # 计算评分
             score = 0
@@ -542,7 +619,13 @@ class IgnitionMonitor:
             elif len(news_titles) > 2:
                 score += 5
             
-            # LLM分析
+            # 跨平台共振 (v2.0新增)
+            if res.get('is_resonance'):
+                pc = res.get('platform_count', 0)
+                score += min(15, pc * 5)
+                trigger_parts.append(f"跨{pc}平台共振")
+            
+            # LLM分析 (仅对高分信号调用，节省API)
             llm_result = {}
             if score > 30 and self.llm is not None:
                 llm_result = self.llm_deep_analysis(narrative, news_titles)
@@ -584,29 +667,37 @@ class IgnitionMonitor:
     
     def run_scan(self) -> List[IgnitionSignal]:
         """
-        执行一次完整的引爆点扫描
+        执行一次完整的引爆点扫描 (v2.0)
         
         Returns:
             引爆点信号列表（按评分排序）
         """
         print("=" * 60)
-        print("🔥 叙事引爆点监控")
+        print(f"🔥 叙事引爆点监控 v2.0 ({len(self.narrative_keywords)}叙事)")
         print(f"📅 {self.trade_date}  ⏰ {datetime.now().strftime('%H:%M:%S')}")
         print("=" * 60)
         
-        # Step 1: 拉取快讯
+        # Step 1: 拉取多源快讯
         news_list = self.fetch_news_flow()
         
         if not news_list:
             print("\n⚠️ 未获取到新闻数据，跳过扫描")
             return []
         
-        # Step 2: 关键词提取
+        # Step 2: 关键词提取 (60叙事)
         news_hits = self.extract_keywords(news_list)
-        print(f"\n📊 关键词匹配:")
-        for narrative, titles in sorted(news_hits.items(), key=lambda x: len(x[1]), reverse=True):
+        print(f"\n📊 关键词匹配 ({len(news_hits)} 个叙事命中):")
+        for narrative, titles in sorted(news_hits.items(), key=lambda x: len(x[1]), reverse=True)[:15]:
             if len(titles) >= 2:
                 print(f"  {narrative}: {len(titles)}条")
+        
+        # Step 2.5: 跨平台共振检测 (v2.0新增)
+        resonance = self.detect_cross_platform_resonance(news_list)
+        resonant = {k: v for k, v in resonance.items() if v.get('is_resonance')}
+        if resonant:
+            print(f"\n🌐 跨平台共振 ({len(resonant)} 个叙事):")
+            for narrative, data in sorted(resonant.items(), key=lambda x: x[1]['platform_count'], reverse=True)[:10]:
+                print(f"  {narrative}: {data['platform_count']}个平台, {data['count']}条")
         
         # Step 3: 突变检测
         spikes = self.detect_keyword_spikes(news_hits)
@@ -615,8 +706,8 @@ class IgnitionMonitor:
         active_narratives = [s.keyword for s in spikes if s.is_spike or s.current_count >= 3]
         confirmations = self.check_market_confirmation(active_narratives)
         
-        # Step 5 + 6: LLM分析 + 生成信号
-        signals = self.generate_signals(spikes, news_hits, confirmations)
+        # Step 5 + 6: LLM分析 + 生成信号 (带共振数据)
+        signals = self.generate_signals(spikes, news_hits, confirmations, resonance)
         
         # 输出结果
         print("\n" + "=" * 60)

@@ -1,13 +1,18 @@
 # -*- coding: utf-8 -*-
 """
-完整交易流水线
-==============
+完整交易流水线 v2.0
+====================
 叙事发现 → 阶段判断 → 标的映射 → 交易决策 → 模拟持仓
 
+v2.0 变更:
+- 桥接 NarrativeDataEngine 获取 NIS/EDI/NDW 真实计算值
+- 保留旧版 NarrativeDiscovery 作为 fallback
+- 叙事发现优先使用 NDE 的 discover_narratives_from_news
+
 流程:
-1. 发现叙事: 从概念板块/新闻发现当前活跃叙事
-2. 阶段判断: 用 NIS/EDI/NDW + R0 判断每个叙事的阶段
-3. 标的映射: 获取叙事对应的股票标的
+1. 发现叙事: NDE热点聚合 + 概念板块 + 新闻流
+2. 阶段判断: NDE真实NIS/EDI/NDW + SignalCalculator
+3. 标的映射: NarrativeKnowledgeGraph + akshare
 4. 交易决策: 根据阶段和信号决定建仓/持有/卖出
 5. 模拟执行: 在模拟账户中执行交易
 """
@@ -40,13 +45,20 @@ from src.unified_indicators import (
 )
 from src.visualize_unified import generate_html_report, save_report
 
+# v2.0: 桥接 NarrativeDataEngine
+try:
+    from src.narrative_data_engine import NarrativeDataEngine
+    HAS_NDE = True
+except ImportError:
+    HAS_NDE = False
+
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 logger = logging.getLogger(__name__)
 
 
 class TradingPipeline:
     """
-    完整交易流水线
+    完整交易流水线 v2.0
     """
     
     def __init__(self, initial_capital: float = 1000000):
@@ -55,29 +67,79 @@ class TradingPipeline:
         self.data_hub = DataHub()
         self.portfolio = PortfolioSimulator(initial_capital=initial_capital)
         
+        # v2.0: 叙事数据引擎（真实NIS/EDI/NDW计算）
+        self._nde = None
+        
         self.narratives = []
         self.signals = []
         self.market_metrics = {}
+    
+    @property
+    def nde(self):
+        """懒加载NarrativeDataEngine"""
+        if self._nde is None and HAS_NDE:
+            try:
+                self._nde = NarrativeDataEngine()
+            except Exception as e:
+                logger.warning(f"NarrativeDataEngine初始化失败: {e}")
+        return self._nde
     
     # ==================== Step 1: 叙事发现 ====================
     
     def step1_discover_narratives(self, max_narratives: int = 10) -> List[Dict]:
         """
-        Step 1: 发现叙事
+        Step 1: 发现叙事 (v2.0: 优先NDE)
         
-        从概念板块和新闻中发现当前市场的活跃叙事
+        优先用NDE的discover_narratives_from_news (14平台热点聚合)
+        fallback到旧版NarrativeDiscovery
         """
         logger.info("\n" + "=" * 60)
-        logger.info("Step 1: 叙事发现")
+        logger.info("Step 1: 叙事发现 (v2.0)")
         logger.info("=" * 60)
         
-        self.narratives = self.discovery.discover_all_narratives(max_narratives=max_narratives)
+        # v2.0: 尝试NDE发现
+        nde_narratives = []
+        if self.nde is not None:
+            try:
+                nde_result = self.nde.discover_narratives_from_news()
+                if nde_result:
+                    for name, info in nde_result.items():
+                        nde_narratives.append({
+                            'name': name,
+                            'sources': ['NDE_热点聚合'],
+                            'change_pct': 0,
+                            'heat_score': info.get('count', 1),
+                            'nde_info': info
+                        })
+                    logger.info(f"  NDE发现 {len(nde_narratives)} 个叙事")
+            except Exception as e:
+                logger.warning(f"  NDE叙事发现失败: {e}")
+        
+        # 旧版发现 (概念板块)
+        old_narratives = []
+        try:
+            old_narratives = self.discovery.discover_all_narratives(max_narratives=max_narratives)
+            logger.info(f"  概念板块发现 {len(old_narratives)} 个叙事")
+        except Exception as e:
+            logger.warning(f"  概念板块发现失败: {e}")
+        
+        # 合并去重: NDE优先
+        seen = set()
+        self.narratives = []
+        for n in nde_narratives + old_narratives:
+            name = n['name']
+            if name not in seen:
+                seen.add(name)
+                self.narratives.append(n)
+        
+        self.narratives = self.narratives[:max_narratives]
         
         logger.info(f"\n发现 {len(self.narratives)} 个叙事:")
         for i, n in enumerate(self.narratives[:5], 1):
             sources = ', '.join(n.get('sources', []))
             change = n.get('change_pct', 0)
-            logger.info(f"  {i}. {n['name']} (来源: {sources}, 涨幅: {change:.2f}%)")
+            heat = n.get('heat_score', 0)
+            logger.info(f"  {i}. {n['name']} (来源: {sources}, 热度: {heat})")
         
         return self.narratives
     
@@ -85,12 +147,10 @@ class TradingPipeline:
     
     def step2_analyze_stages(self) -> List[Dict]:
         """
-        Step 2: 阶段判断
-        
-        对每个叙事计算 NIS/EDI/NDW 指标，判断所处阶段
+        Step 2: 阶段判断 (v2.0: 优先使用NDE真实NIS/EDI/NDW)
         """
         logger.info("\n" + "=" * 60)
-        logger.info("Step 2: 阶段判断")
+        logger.info("Step 2: 阶段判断 (v2.0)")
         logger.info("=" * 60)
         
         # 获取市场整体数据（通过 DataHub）
@@ -103,7 +163,6 @@ class TradingPipeline:
                 limit_up_count=market_data.get('limit_up_count', 65),
                 yesterday_limit_return=market_data.get('yesterday_limit_return', 3.0)
             )
-            # 保存额外的市场信息
             self.market_metrics['trader_signal'] = market_data.get('trader_signal', '')
             self.market_metrics['traders_found'] = market_data.get('traders_found', {})
             self.market_metrics['xueqiu_tweet_count'] = market_data.get('xueqiu_tweet_count', 0)
@@ -111,10 +170,8 @@ class TradingPipeline:
         except Exception as e:
             logger.warning(f"获取市场数据失败，使用默认值: {e}")
             ashare = AShareSpecificMetrics(
-                ban_rate=0.25,
-                lhasa_ratio=0.20,
-                max_consecutive_limit=5,
-                limit_up_count=65,
+                ban_rate=0.25, lhasa_ratio=0.20,
+                max_consecutive_limit=5, limit_up_count=65,
                 yesterday_limit_return=3.0
             )
         
@@ -136,6 +193,32 @@ class TradingPipeline:
         logger.info(f"  连板高度: {ashare.max_consecutive_limit}板")
         logger.info(f"  炸板率: {ashare.ban_rate*100:.1f}%")
         
+        # v2.0: 尝试用NDE获取真实NIS/EDI/NDW
+        nde_nis_cache = {}
+        nde_edi_cache = {}
+        nde_ndw_cache = {}
+        if self.nde is not None:
+            try:
+                self.nde.collect_market_heat()
+                for narrative in self.narratives:
+                    name = narrative['name']
+                    try:
+                        nis_result = self.nde.calculate_nis(name)
+                        edi_result = self.nde.calculate_edi(name)
+                        ndw_result = self.nde.calculate_ndw(name)
+                        if nis_result:
+                            nde_nis_cache[name] = nis_result
+                        if edi_result:
+                            nde_edi_cache[name] = edi_result
+                        if ndw_result:
+                            nde_ndw_cache[name] = ndw_result
+                    except Exception:
+                        pass
+                if nde_nis_cache:
+                    logger.info(f"  NDE真实NIS: {len(nde_nis_cache)} 个叙事")
+            except Exception as e:
+                logger.warning(f"  NDE数据采集失败: {e}")
+        
         # 对每个叙事计算信号
         self.signals = []
         
@@ -144,28 +227,40 @@ class TradingPipeline:
             change_pct = narrative.get('change_pct', 0)
             heat_score = narrative.get('heat_score', 1)
             
-            # 基于板块涨幅估算 NIS 组件
-            nv = min(change_pct * 20, 300)  # 涨幅映射到传播速度
-            np = min(heat_score * 2, 10)    # 热度映射到持续天数
-            nei = 0.3 if change_pct > 2 else (0.1 if change_pct > 0 else -0.1)
+            # v2.0: 优先使用NDE真实值
+            real_nis = nde_nis_cache.get(name, {})
+            real_edi = nde_edi_cache.get(name, {})
+            real_ndw = nde_ndw_cache.get(name, {})
+            
+            if real_nis:
+                nv = real_nis.get('nv', 0) * 300  # NDE的nv是0-1，映射到绝对值
+                np_val = real_nis.get('np', 0)
+                nei = real_nis.get('nei', 0.1)
+            else:
+                nv = min(change_pct * 20, 300)
+                np_val = min(heat_score * 2, 10)
+                nei = 0.3 if change_pct > 2 else (0.1 if change_pct > 0 else -0.1)
             
             narrative_metrics = NarrativeMetrics(
-                nv=nv,
-                np=np,
-                nei=nei,
-                npd=max(nv/10 - change_pct, 0),  # 简化的 NPD
+                nv=nv, np=np_val, nei=nei,
+                npd=max(nv/10 - change_pct, 0),
                 nri=heat_score * 10
             )
             
-            # 估算扩散指标
-            diffusion = DiffusionMetrics(
-                speed=min(change_pct / 10, 1),
-                scope=min(heat_score / 5, 1),
-                depth=0.4,
-                retail_ratio=0.3
-            )
+            if real_edi:
+                diffusion = DiffusionMetrics(
+                    speed=real_edi.get('speed', 0.3),
+                    scope=real_edi.get('scope', 0.3),
+                    depth=real_edi.get('depth', 0.3),
+                    retail_ratio=real_edi.get('depth', 0.3)
+                )
+            else:
+                diffusion = DiffusionMetrics(
+                    speed=min(change_pct / 10, 1),
+                    scope=min(heat_score / 5, 1),
+                    depth=0.4, retail_ratio=0.3
+                )
             
-            # 价格数据
             price_data = {
                 'price_change': change_pct,
                 'price_momentum': change_pct / 2,
@@ -174,12 +269,11 @@ class TradingPipeline:
                 'prev_nv': nv * 0.8
             }
             
-            # 计算统一信号
             signal = self.calculator.calculate_unified_signal(
                 narrative_metrics, diffusion, ashare, price_data
             )
             
-            self.signals.append({
+            sig_dict = {
                 'name': name,
                 'nis': signal.nis,
                 'edi': signal.edi,
@@ -193,15 +287,23 @@ class TradingPipeline:
                 'sirs_status': signal.sirs_v.status.value,
                 'risk_level': signal.risk_level.value,
                 'change_pct': change_pct,
-                'stocks': []  # 待 Step 3 填充
-            })
+                'stocks': [],
+                'data_source': 'NDE' if real_nis else 'estimated'
+            }
+            
+            # 如果NDE有真实NDW，覆盖
+            if real_ndw and real_ndw.get('ndw', 0) > 0:
+                sig_dict['ndw_real'] = real_ndw.get('ndw', 0)
+                sig_dict['ndw_level'] = real_ndw.get('level', 'normal')
+            
+            self.signals.append(sig_dict)
         
-        # 按 SignalScore 排序
         self.signals.sort(key=lambda x: x['signal_score'], reverse=True)
         
         logger.info(f"\n各叙事信号分析:")
         for sig in self.signals[:5]:
-            logger.info(f"  [{sig['name']}] Score={sig['signal_score']:.3f} "
+            src_tag = f"[{sig.get('data_source', '?')}]"
+            logger.info(f"  {src_tag} [{sig['name']}] Score={sig['signal_score']:.3f} "
                        f"({sig['signal_level']}) R0={sig['R0']:.2f}")
         
         return self.signals

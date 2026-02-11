@@ -1,5 +1,9 @@
 """
-实时数据分析器 - 获取今日真实数据并按叙事分组分析（LLM增强版）
+实时数据分析器 v2.0 - 获取今日真实数据并按叙事分组分析（LLM增强版）
+
+v2.0 变更:
+- 从 NARRATIVE_KNOWLEDGE (60叙事) 自动加载关键词
+- 不再硬编码12个叙事
 """
 import sys
 sys.stdout.reconfigure(encoding='utf-8')
@@ -15,8 +19,40 @@ from data_cache import get_cache, DataCache
 
 logger = logging.getLogger(__name__)
 
+# 从 NARRATIVE_KNOWLEDGE 加载60叙事关键词
+try:
+    from narrative_data_engine import NARRATIVE_KNOWLEDGE
+    _HAS_NK = True
+except ImportError:
+    _HAS_NK = False
+    NARRATIVE_KNOWLEDGE = {}
+
+
+def _build_narrative_keywords() -> Dict[str, List[str]]:
+    """从 NARRATIVE_KNOWLEDGE 自动构建关键词字典"""
+    if _HAS_NK and NARRATIVE_KNOWLEDGE:
+        kw_dict = {}
+        for name, info in NARRATIVE_KNOWLEDGE.items():
+            keywords = list(info.get('keywords', []))
+            if name not in keywords:
+                keywords.append(name)
+            kw_dict[name] = keywords
+        return kw_dict
+    # fallback
+    return {
+        '黄金避险': ['黄金', '金矿', '贵金属', '金价', '避险'],
+        'AI硬件-算力芯片': ['算力', 'GPU', 'AI芯片', '训练芯片'],
+        '人形机器人-整机': ['机器人', '人形', '具身智能'],
+        '半导体': ['芯片', '半导体', '晶圆', '封测', '光刻'],
+        '新能源车': ['新能源车', '电动车', '充电桩'],
+        '军工装备': ['军工', '国防', '航空', '航天'],
+        '医药创新': ['创新药', '生物医药', 'GLP-1'],
+        '低空经济': ['低空', '无人机', 'eVTOL'],
+    }
+
+
 class RealtimeAnalyzer:
-    """实时数据分析器（LLM增强版）"""
+    """实时数据分析器 v2.0（LLM增强版, 60叙事覆盖）"""
     
     def __init__(self, use_llm: bool = True):
         self.cache = get_cache()
@@ -25,21 +61,9 @@ class RealtimeAnalyzer:
         self.trade_date = datetime.now().strftime('%Y%m%d')
         self.narratives = {}  # 存储发现的叙事
         
-        # 叙事关键词映射（扩展版）
-        self.narrative_keywords = {
-            '黄金': ['黄金', '金矿', '贵金属', '金价', '避险'],
-            '石油能源': ['石油', '原油', '能源', '油气', '油服', '页岩油', '天然气', 'OPEC'],
-            '人工智能': ['AI', '人工智能', '大模型', 'ChatGPT', 'GPT', '算力', '智能', 'DeepSeek', '深度求索'],
-            '机器人': ['机器人', '人形', '特斯拉', '减速器', '伺服', '机械手'],
-            '半导体': ['芯片', '半导体', '晶圆', '封测', '光刻', '存储', 'GPU', 'CPU'],
-            '新能源': ['新能源', '锂电', '光伏', '风电', '储能', '电池', '充电桩'],
-            '医药': ['医药', '生物', '创新药', '医疗', 'CXO', '疫苗', '基因'],
-            '消费': ['消费', '白酒', '食品', '饮料', '零售', '餐饮', '旅游'],
-            '军工': ['军工', '国防', '航空', '航天', '导弹', '雷达', '船舶'],
-            '数字经济': ['数字', '数据', '信创', '国产化', '软件', '云计算'],
-            '低空经济': ['低空', '无人机', 'eVTOL', '飞行汽车', '通航'],
-            '算力': ['算力', '服务器', '数据中心', 'IDC', '液冷', '光模块'],
-        }
+        # 叙事关键词映射 (v2.0: 自动从60叙事知识加载)
+        self.narrative_keywords = _build_narrative_keywords()
+        logger.info(f"RealtimeAnalyzer: 加载 {len(self.narrative_keywords)} 个叙事关键词")
         
         # 知名游资席位
         self.famous_traders = {
