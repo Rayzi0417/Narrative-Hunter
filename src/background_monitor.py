@@ -106,6 +106,74 @@ def run_social_scan():
         return None
 
 
+def run_hot_news_scan():
+    """多平台热点聚合扫描 — 14个平台热搜/快讯"""
+    try:
+        from hot_news_aggregator import HotNewsAggregator
+        agg = HotNewsAggregator()
+        items = agg.fetch_all(use_cache=True)
+        
+        if not items:
+            return None
+        
+        # 用 NARRATIVE_KNOWLEDGE 关键词匹配热点
+        from narrative_data_engine import NARRATIVE_KNOWLEDGE
+        matched = []
+        
+        for item in items:
+            text = (item.title + ' ' + (item.content or '')).lower()
+            for narr_name, narr_info in NARRATIVE_KNOWLEDGE.items():
+                for kw in narr_info.get('keywords', []):
+                    if kw.lower() in text:
+                        matched.append({
+                            'narrative': narr_name,
+                            'keyword': kw,
+                            'source': item.source,
+                            'title': item.title[:80],
+                            'hot': item.hot,
+                        })
+                        break
+        
+        # 统计各叙事被命中的次数
+        narrative_counts = {}
+        for m in matched:
+            n = m['narrative']
+            narrative_counts[n] = narrative_counts.get(n, 0) + 1
+        
+        # 热度排序 - 命中次数最多的叙事
+        hot_narratives = sorted(narrative_counts.items(), key=lambda x: -x[1])
+        
+        if hot_narratives:
+            logger.info(f"🔥 热点聚合: {len(items)}条, {len(matched)}条命中叙事")
+            for narr, cnt in hot_narratives[:5]:
+                logger.info(f"  [{narr}] {cnt}条相关热点")
+            
+            # 如果某叙事热点密度异常高 (>10条), 推送预警
+            critical_narratives = [(n, c) for n, c in hot_narratives if c >= 8]
+            if critical_narratives:
+                try:
+                    from notifier import Notifier
+                    notifier = Notifier()
+                    if notifier.has_any_channel:
+                        lines = [f"🔥 热点聚合异常: {len(items)}条热点中发现高密度叙事"]
+                        for narr, cnt in critical_narratives:
+                            lines.append(f"• {narr}: {cnt}条热搜相关")
+                        notifier.send("🔥 热点异常", "\n".join(lines), level="warning")
+                except:
+                    pass
+        
+        return {
+            'total_items': len(items),
+            'matched_count': len(matched),
+            'narrative_counts': dict(hot_narratives[:10]),
+            'sources': list(set(item.source for item in items)),
+            'timestamp': datetime.now().isoformat(),
+        }
+    except Exception as e:
+        logger.error(f"热点聚合扫描失败: {e}")
+        return None
+
+
 def run_ignition_quick_scan():
     """引爆点快速检测 — 盘中用"""
     try:
@@ -202,7 +270,18 @@ def monitor_loop(interval_minutes: int = 10):
         print(f"\n{'─' * 40}")
         print(f"[{now.strftime('%H:%M:%S')}] 第{cycle_count}轮 | 模式: {mode} | 间隔: {actual_interval}分钟")
         
-        # 1. 社交媒体扫描 (每轮都做)
+        # 1. 多平台热点聚合 (每轮都做)
+        hot_result = run_hot_news_scan()
+        if hot_result:
+            matched = hot_result.get('matched_count', 0)
+            total = hot_result.get('total_items', 0)
+            top_narr = list(hot_result.get('narrative_counts', {}).keys())[:3]
+            if matched > 0:
+                print(f"  🔥 热点聚合: {total}条, {matched}条命中叙事 | 热门: {', '.join(top_narr)}")
+            else:
+                print(f"  🔥 热点聚合: {total}条, 无叙事命中")
+        
+        # 2. 社交媒体扫描 (每轮都做)
         social_result = run_social_scan()
         if social_result:
             alerts_count = len(social_result.get('narrative_alerts', []))
@@ -211,13 +290,13 @@ def monitor_loop(interval_minutes: int = 10):
             else:
                 print(f"  📡 社交媒体: {social_result['total_messages']}条, 无叙事突变")
         
-        # 2. 引爆点检测 (盘前+盘中)
+        # 3. 引爆点检测 (盘前+盘中)
         if mode in ("盘前", "盘中"):
             ig_result = run_ignition_quick_scan()
             if ig_result:
                 print(f"  🔥 引爆点: {ig_result['signals_count']}信号, {ig_result['critical_count']}严重")
         
-        # 3. 叙事引擎 (盘中每30分钟, 盘后第一次)
+        # 4. 叙事引擎 (盘中每30分钟, 盘后第一次)
         should_run_engine = False
         if mode == "盘中":
             if last_engine_run is None or (now - last_engine_run).total_seconds() > 1800:
@@ -244,6 +323,10 @@ def main():
     
     if args.once:
         print("🔄 单次运行模式")
+        hot_result = run_hot_news_scan()
+        if hot_result:
+            print(f"热点聚合: {hot_result['total_items']}条, {hot_result['matched_count']}条命中叙事")
+        
         social_result = run_social_scan()
         if social_result:
             print(f"社交媒体: {social_result['total_messages']}条")

@@ -364,143 +364,231 @@ def render_portfolio():
 def render_narrative_analysis():
     """渲染叙事分析页面"""
     st.markdown("# 🔍 叙事分析")
-    st.markdown("*叙事数据引擎 v2.0 — NIS/EDI/NDW 核心指标*")
+    st.markdown("*叙事数据引擎 v3.0 — 60叙事类别 × 14平台热点 × NIS/EDI/NDW*")
     
     cache = get_data_cache()
     today = datetime.now().strftime('%Y%m%d')
     
-    # ===== 叙事引擎 =====
-    if st.button("🎯 运行叙事引擎", type="primary"):
-        with st.spinner("正在采集市场热度 + 计算 NIS/EDI/NDW..."):
-            try:
-                from narrative_data_engine import NarrativeDataEngine
-                engine = NarrativeDataEngine()
-                result = engine.run_full_analysis()
-                
-                # 保存到 session + 缓存
-                narr_rows = []
-                for narr, data in result.get('narratives', {}).items():
-                    narr_rows.append({
-                        'narrative': narr,
-                        'nis': data['nis']['nis'],
-                        'nv': data['nis']['nv'],
-                        'np_days': data['nis']['np_days'],
-                        'nei': data['nis']['nei'],
-                        'edi': data['edi']['edi'],
-                        'speed': data['edi']['speed'],
-                        'scope': data['edi']['scope'],
-                        'depth': data['edi']['depth'],
-                        'ndw': data['ndw']['ndw'],
-                        'ndw_level': data['ndw']['level'],
-                        'signal_score': data['signal']['signal_score'],
-                        'signal_level': data['signal']['signal_level'],
-                        'action': data['signal']['action'],
-                        'position_pct': data['signal']['position_pct'],
-                        'limit_up_count': data['nis']['limit_up_count'],
-                    })
-                
-                st.session_state['engine_result'] = {
-                    'market_cycle': result.get('market_cycle', {}),
-                    'narratives': narr_rows,
-                }
-                
-                if narr_rows:
-                    cache.save_cached_data('ui_engine_result', today,
-                                          pd.DataFrame(narr_rows), expire_hours=24)
-                
-                st.success(f"引擎分析完成! {len(narr_rows)} 个活跃叙事")
-            except Exception as e:
-                st.error(f"引擎运行失败: {e}")
-                import traceback
-                st.code(traceback.format_exc())
+    # ===== 快速热点概览 =====
+    tab_engine, tab_hotspot, tab_coverage = st.tabs(["🎯 叙事引擎", "🔥 实时热点", "📋 叙事覆盖"])
     
-    # 从缓存加载
-    engine_data = st.session_state.get('engine_result')
-    if not engine_data:
-        cached = cache.get_cached_data('ui_engine_result', today)
-        if cached is not None and not cached.empty:
-            engine_data = {
-                'market_cycle': {},
-                'narratives': cached.to_dict('records')
-            }
-            st.session_state['engine_result'] = engine_data
-    
-    if engine_data:
-        # 市场周期
-        cycle = engine_data.get('market_cycle', {})
-        if cycle:
-            cycle_name = cycle.get('cycle', '?')
-            cycle_icons = {'冰点期': '❄️', '启动期': '🌱', '发酵期': '🔥', 
-                          '高潮期': '💥', '退潮期': '🌊', '混沌期': '❓'}
-            icon = cycle_icons.get(cycle_name, '❓')
-            
-            st.markdown(f"### {icon} 市场周期: {cycle_name}")
-            cols = st.columns(4)
-            cols[0].metric("涨停家数", cycle.get('limit_up_count', '-'))
-            cols[1].metric("炸板家数", cycle.get('fail_count', '-'))
-            cols[2].metric("炸板率", f"{cycle.get('ban_rate', 0)*100:.0f}%")
-            cols[3].metric("最高连板", cycle.get('max_consecutive', '-'))
+    with tab_hotspot:
+        st.markdown("### 🔥 多平台实时热点聚合")
+        if st.button("📡 抓取最新热点", key="btn_hot"):
+            with st.spinner("正在采集14个平台热点数据..."):
+                try:
+                    from hot_news_aggregator import HotNewsAggregator
+                    agg = HotNewsAggregator()
+                    items = agg.fetch_all(use_cache=False)
+                    st.session_state['hot_items'] = items
+                    st.success(f"采集到 {len(items)} 条热点新闻")
+                except Exception as e:
+                    st.error(f"热点采集失败: {e}")
         
-        # 叙事指标表格
-        narr_rows = engine_data.get('narratives', [])
-        if narr_rows:
-            st.markdown("### 📊 叙事核心指标")
+        hot_items = st.session_state.get('hot_items', [])
+        if hot_items:
+            # 来源统计
+            source_counts = {}
+            for item in hot_items:
+                source_counts[item.source] = source_counts.get(item.source, 0) + 1
             
-            # 排序
-            narr_rows_sorted = sorted(narr_rows, key=lambda x: x.get('signal_score', 0), reverse=True)
+            cols = st.columns(min(len(source_counts), 7))
+            for i, (src, cnt) in enumerate(sorted(source_counts.items(), key=lambda x: -x[1])):
+                if i < len(cols):
+                    cols[i].metric(src, f"{cnt}条")
             
-            # 展示表格
-            display_rows = []
-            for r in narr_rows_sorted:
-                display_rows.append({
-                    '叙事': r['narrative'],
-                    'NIS': f"{r['nis']:.3f}",
-                    'EDI': f"{r['edi']:.3f}",
-                    'NDW': f"{r['ndw']:.3f}",
-                    'NDW等级': r.get('ndw_level', ''),
-                    'Signal': f"{r['signal_score']:.4f}",
-                    '信号': r.get('signal_level', ''),
-                    '操作': r.get('action', ''),
-                    '仓位%': r.get('position_pct', 0),
-                    '涨停': r.get('limit_up_count', 0),
+            # 叙事命中分析
+            from narrative_data_engine import NARRATIVE_KNOWLEDGE
+            narrative_hits = {}
+            for item in hot_items:
+                text = (item.title + ' ' + (item.content or '')).lower()
+                for narr_name, narr_info in NARRATIVE_KNOWLEDGE.items():
+                    for kw in narr_info.get('keywords', []):
+                        if kw.lower() in text:
+                            if narr_name not in narrative_hits:
+                                narrative_hits[narr_name] = []
+                            narrative_hits[narr_name].append(item.title[:60])
+                            break
+            
+            if narrative_hits:
+                st.markdown("#### 📊 热点中的叙事信号")
+                sorted_hits = sorted(narrative_hits.items(), key=lambda x: -len(x[1]))
+                for narr, titles in sorted_hits[:15]:
+                    with st.expander(f"**{narr}** ({len(titles)}条命中)", expanded=len(titles) >= 5):
+                        for t in titles[:5]:
+                            st.markdown(f"- {t}")
+            else:
+                st.info("当前热点中未匹配到已知叙事关键词")
+            
+            # 全部热点列表
+            with st.expander(f"📰 全部 {len(hot_items)} 条热点"):
+                hot_df = pd.DataFrame([
+                    {'来源': item.source, '标题': item.title[:80], '热度': item.hot or '-'}
+                    for item in hot_items[:100]
+                ])
+                st.dataframe(hot_df, use_container_width=True, hide_index=True)
+        else:
+            st.info("点击上方按钮抓取热点数据")
+    
+    with tab_coverage:
+        st.markdown("### 📋 叙事覆盖范围 (60个类别)")
+        try:
+            from narrative_data_engine import NARRATIVE_KNOWLEDGE
+            # 按大类分组展示
+            categories = {}
+            for name, info in NARRATIVE_KNOWLEDGE.items():
+                # 简单分组: 取叙事名的前缀
+                prefix = name.split('-')[0] if '-' in name else name[:2]
+                if prefix not in categories:
+                    categories[prefix] = []
+                categories[prefix].append({
+                    'name': name,
+                    'keywords': ', '.join(info.get('keywords', [])[:5]),
+                    'keyword_count': len(info.get('keywords', [])),
                 })
             
-            df = pd.DataFrame(display_rows)
-            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.metric("覆盖叙事", f"{len(NARRATIVE_KNOWLEDGE)} 个", f"{len(categories)} 个大类")
             
-            # 每个叙事的详细指标
-            st.markdown("### 📈 指标详情")
-            for r in narr_rows_sorted:
-                score = r.get('signal_score', 0)
-                if score < 0.01:
-                    continue
+            for cat, items in sorted(categories.items()):
+                with st.expander(f"**{cat}** ({len(items)}个子叙事)"):
+                    for item in items:
+                        st.markdown(f"- **{item['name']}**: {item['keywords']} ({item['keyword_count']}个关键词)")
+        except Exception as e:
+            st.error(f"加载叙事分类失败: {e}")
+    
+    with tab_engine:
+        # ===== 叙事引擎 =====
+        if st.button("🎯 运行叙事引擎", type="primary"):
+            with st.spinner("正在采集14平台热点 + 计算 NIS/EDI/NDW (60个叙事)..."):
+                try:
+                    from narrative_data_engine import NarrativeDataEngine
+                    engine = NarrativeDataEngine()
+                    result = engine.run_full_analysis()
+                    
+                    # 保存到 session + 缓存
+                    narr_rows = []
+                    for narr, data in result.get('narratives', {}).items():
+                        narr_rows.append({
+                            'narrative': narr,
+                            'nis': data['nis']['nis'],
+                            'nv': data['nis']['nv'],
+                            'np_days': data['nis']['np_days'],
+                            'nei': data['nis']['nei'],
+                            'edi': data['edi']['edi'],
+                            'speed': data['edi']['speed'],
+                            'scope': data['edi']['scope'],
+                            'depth': data['edi']['depth'],
+                            'ndw': data['ndw']['ndw'],
+                            'ndw_level': data['ndw']['level'],
+                            'signal_score': data['signal']['signal_score'],
+                            'signal_level': data['signal']['signal_level'],
+                            'action': data['signal']['action'],
+                            'position_pct': data['signal']['position_pct'],
+                            'limit_up_count': data['nis']['limit_up_count'],
+                        })
+                    
+                    st.session_state['engine_result'] = {
+                        'market_cycle': result.get('market_cycle', {}),
+                        'narratives': narr_rows,
+                    }
+                    
+                    if narr_rows:
+                        cache.save_cached_data('ui_engine_result', today,
+                                              pd.DataFrame(narr_rows), expire_hours=24)
+                    
+                    st.success(f"引擎分析完成! {len(narr_rows)} 个活跃叙事")
+                except Exception as e:
+                    st.error(f"引擎运行失败: {e}")
+                    import traceback
+                    st.code(traceback.format_exc())
+        
+        # 从缓存加载
+        engine_data = st.session_state.get('engine_result')
+        if not engine_data:
+            cached = cache.get_cached_data('ui_engine_result', today)
+            if cached is not None and not cached.empty:
+                engine_data = {
+                    'market_cycle': {},
+                    'narratives': cached.to_dict('records')
+                }
+                st.session_state['engine_result'] = engine_data
+        
+        if engine_data:
+            # 市场周期
+            cycle = engine_data.get('market_cycle', {})
+            if cycle:
+                cycle_name = cycle.get('cycle', '?')
+                cycle_icons = {'冰点期': '❄️', '启动期': '🌱', '发酵期': '🔥', 
+                              '高潮期': '💥', '退潮期': '🌊', '混沌期': '❓'}
+                icon = cycle_icons.get(cycle_name, '❓')
                 
-                with st.expander(f"📌 **{r['narrative']}** | Signal={score:.4f} | {r.get('action', '')}"):
-                    c1, c2, c3 = st.columns(3)
+                st.markdown(f"### {icon} 市场周期: {cycle_name}")
+                cols = st.columns(4)
+                cols[0].metric("涨停家数", cycle.get('limit_up_count', '-'))
+                cols[1].metric("炸板家数", cycle.get('fail_count', '-'))
+                cols[2].metric("炸板率", f"{cycle.get('ban_rate', 0)*100:.0f}%")
+                cols[3].metric("最高连板", cycle.get('max_consecutive', '-'))
+            
+            # 叙事指标表格
+            narr_rows = engine_data.get('narratives', [])
+            if narr_rows:
+                st.markdown("### 📊 叙事核心指标")
+                
+                # 排序
+                narr_rows_sorted = sorted(narr_rows, key=lambda x: x.get('signal_score', 0), reverse=True)
+                
+                # 展示表格
+                display_rows = []
+                for r in narr_rows_sorted:
+                    display_rows.append({
+                        '叙事': r['narrative'],
+                        'NIS': f"{r['nis']:.3f}",
+                        'EDI': f"{r['edi']:.3f}",
+                        'NDW': f"{r['ndw']:.3f}",
+                        'NDW等级': r.get('ndw_level', ''),
+                        'Signal': f"{r['signal_score']:.4f}",
+                        '信号': r.get('signal_level', ''),
+                        '操作': r.get('action', ''),
+                        '仓位%': r.get('position_pct', 0),
+                        '涨停': r.get('limit_up_count', 0),
+                    })
+                
+                df = pd.DataFrame(display_rows)
+                st.dataframe(df, use_container_width=True, hide_index=True)
+                
+                # 每个叙事的详细指标
+                st.markdown("### 📈 指标详情")
+                for r in narr_rows_sorted:
+                    score = r.get('signal_score', 0)
+                    if score < 0.01:
+                        continue
                     
-                    with c1:
-                        st.markdown("**NIS 叙事强度**")
-                        st.metric("NIS", f"{r['nis']:.3f}")
-                        st.caption(f"传播速度 NV={r.get('nv', 0):.2f}")
-                        st.caption(f"持续天数 NP={r.get('np_days', 0)}")
-                        st.caption(f"情感强度 NEI={r.get('nei', 0):.2f}")
-                    
-                    with c2:
-                        st.markdown("**EDI 情绪扩散**")
-                        st.metric("EDI", f"{r['edi']:.3f}")
-                        st.caption(f"扩散速度={r.get('speed', 0):.2f}")
-                        st.caption(f"扩散范围={r.get('scope', 0):.2f}")
-                        st.caption(f"扩散深度={r.get('depth', 0):.2f}")
-                    
-                    with c3:
-                        st.markdown("**NDW 断裂预警**")
-                        st.metric("NDW", f"{r['ndw']:.3f}")
-                        st.markdown(f"等级: {r.get('ndw_level', '')}")
-                        st.caption(f"涨停家数: {r.get('limit_up_count', 0)}")
+                    with st.expander(f"📌 **{r['narrative']}** | Signal={score:.4f} | {r.get('action', '')}"):
+                        c1, c2, c3 = st.columns(3)
+                        
+                        with c1:
+                            st.markdown("**NIS 叙事强度**")
+                            st.metric("NIS", f"{r['nis']:.3f}")
+                            st.caption(f"传播速度 NV={r.get('nv', 0):.2f}")
+                            st.caption(f"持续天数 NP={r.get('np_days', 0)}")
+                            st.caption(f"情感强度 NEI={r.get('nei', 0):.2f}")
+                        
+                        with c2:
+                            st.markdown("**EDI 情绪扩散**")
+                            st.metric("EDI", f"{r['edi']:.3f}")
+                            st.caption(f"扩散速度={r.get('speed', 0):.2f}")
+                            st.caption(f"扩散范围={r.get('scope', 0):.2f}")
+                            st.caption(f"扩散深度={r.get('depth', 0):.2f}")
+                        
+                        with c3:
+                            st.markdown("**NDW 断裂预警**")
+                            st.metric("NDW", f"{r['ndw']:.3f}")
+                            st.markdown(f"等级: {r.get('ndw_level', '')}")
+                            st.caption(f"涨停家数: {r.get('limit_up_count', 0)}")
+            else:
+                st.info("无活跃叙事")
         else:
-            st.info("无活跃叙事")
-    else:
-        st.info("点击上方按钮运行叙事引擎")
+            st.info("点击上方按钮运行叙事引擎")
 
 
 # ==================== 引爆点监控页面 ====================

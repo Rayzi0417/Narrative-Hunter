@@ -111,8 +111,34 @@ def run_premarket(use_llm: bool = True) -> Dict:
     print(f"  盘前分析  {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print("=" * 70)
     
-    # --- 0. 社交媒体扫描 ---
-    print("\n[0/4] 社交媒体扫描...")
+    # --- 0a. 多平台热点聚合 ---
+    print("\n[0/5] 多平台热点聚合 (14平台)...")
+    try:
+        from hot_news_aggregator import HotNewsAggregator
+        agg = HotNewsAggregator()
+        hot_items = agg.fetch_all(use_cache=False)
+        
+        # 按来源统计
+        source_stats_hot = {}
+        for item in hot_items:
+            source_stats_hot[item.source] = source_stats_hot.get(item.source, 0) + 1
+        
+        results['modules']['hot_news'] = {
+            'status': 'ok',
+            'total_items': len(hot_items),
+            'source_stats': source_stats_hot,
+            'top_items': [
+                {'source': item.source, 'title': item.title[:60], 'hot': item.hot}
+                for item in hot_items[:10]
+            ]
+        }
+        print(f"  ✅ 热点聚合: {len(hot_items)} 条, 来源: {', '.join(source_stats_hot.keys())}")
+    except Exception as e:
+        logger.error(f"热点聚合失败: {e}")
+        results['modules']['hot_news'] = {'status': 'error', 'error': str(e)}
+    
+    # --- 0b. 社交媒体扫描 ---
+    print("\n[1/5] 社交媒体扫描...")
     try:
         from social_media_fetcher import SocialDataFetcher
         social = SocialDataFetcher()
@@ -137,8 +163,8 @@ def run_premarket(use_llm: bool = True) -> Dict:
         logger.error(f"社交媒体扫描失败: {e}")
         results['modules']['social_media'] = {'status': 'error', 'error': str(e)}
     
-    # --- 1. 全球映射简报 ---
-    print("\n[1/4] 全球映射简报...")
+    # --- 2. 全球映射简报 ---
+    print("\n[2/5] 全球映射简报...")
     try:
         from global_briefing import GlobalBriefing
         gb = GlobalBriefing(use_llm=use_llm)
@@ -155,8 +181,8 @@ def run_premarket(use_llm: bool = True) -> Dict:
         logger.error(f"全球简报失败: {e}")
         results['modules']['global_briefing'] = {'status': 'error', 'error': str(e)}
     
-    # --- 2. 叙事引爆点监控 ---
-    print("\n[2/4] 叙事引爆点监控...")
+    # --- 3. 叙事引爆点监控 ---
+    print("\n[3/5] 叙事引爆点监控...")
     try:
         from ignition_monitor import IgnitionMonitor
         im = IgnitionMonitor(use_llm=use_llm)
@@ -188,8 +214,8 @@ def run_premarket(use_llm: bool = True) -> Dict:
         logger.error(f"引爆点监控失败: {e}")
         results['modules']['ignition_monitor'] = {'status': 'error', 'error': str(e)}
     
-    # --- 3. AH股溢价分析 ---
-    print("\n[3/4] AH股溢价分析...")
+    # --- 4. AH股溢价分析 ---
+    print("\n[4/5] AH股溢价分析...")
     try:
         from ah_stock_mapper import AHStockMapper
         ah = AHStockMapper()

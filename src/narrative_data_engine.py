@@ -1,18 +1,26 @@
 # -*- coding: utf-8 -*-
 """
-叙事数据引擎 v2.0
+叙事数据引擎 v3.0
 ==================
 用真实市场数据计算 NIS/EDI/NDW/SIRS-V 核心指标。
 
-数据源（全部免费，来自 akshare）:
-  - 东财人气榜 (stock_hot_rank_em)           → NV 传播速度代理
+数据源:
+  [akshare 市场数据]
+  - 东财人气榜 (stock_hot_rank_em)           → NV 传播速度代理 (25%)
   - 千股千评 (stock_comment_em)              → NEI 情感+关注指数
-  - 雪球热门讨论/关注 (stock_hot_tweet/follow_xq)  → NV/NP 社交热度
+  - 雪球热门讨论/关注 (stock_hot_tweet/follow_xq)  → NV/NP 社交热度 (20%)
   - 百度股市通热搜 (stock_hot_search_baidu)  → NV 搜索热度
   - 涨停池 (stock_zt_pool_em)               → EDI 扩散范围
   - 炸板池 (stock_zt_pool_zbgc_em)          → NDW 衰退信号
   - 连板股 (stock_zt_pool_strong_em)        → 市场周期判断
   - 概念板块列表 (stock_board_concept_name_ths) → 叙事→板块映射
+  
+  [多平台热点聚合] (14个平台)
+  - 华尔街见闻/财联社/东财/新浪/36氪/澎湃   → NV 新闻热度 (20%)
+  - 微博热搜/今日头条/知乎/百度              → NV 热点聚合 (20%) + EDI 大众传播深度
+  
+  [社交媒体]
+  - Telegram频道/RSS订阅                     → NV 新闻频次 (15%)
 
 指标体系:
   NIS = 叙事强度指数 (故事有多热)
@@ -456,6 +464,26 @@ class NarrativeDataEngine:
                 data[key] = pd.DataFrame()
                 print(f"  ❌ {name}: {str(e)[:60]}")
         
+        # 额外: 多平台热点聚合 (为NIS/EDI提供热点数据)
+        try:
+            from hot_news_aggregator import HotNewsAggregator
+            agg = HotNewsAggregator()
+            hot_items = agg.fetch_all(use_cache=True)
+            if hot_items:
+                hot_df = pd.DataFrame([
+                    {'title': item.title, 'source': item.source,
+                     'content': (item.content or '')[:120], 'hot': item.hot or 0}
+                    for item in hot_items
+                ])
+                data['hot_news'] = hot_df
+                self.cache.save_cached_data('hot_news_items', self.trade_date, hot_df, expire_hours=6)
+                print(f"  ✅ 热点聚合: {len(hot_items)} 条 (多平台)")
+            else:
+                data['hot_news'] = pd.DataFrame()
+        except Exception as e:
+            data['hot_news'] = pd.DataFrame()
+            print(f"  ⚠️ 热点聚合: {str(e)[:60]}")
+        
         return data
     
     def get_concept_list(self) -> List[str]:
@@ -505,6 +533,15 @@ class NarrativeDataEngine:
                 if item.content and len(item.content) > len(title) + 10:
                     all_texts.append(item.content[:120])
             print(f"  🔥 多平台热点: {len(hot_items)} 条 ({agg.get_stats()['total_sources']}个平台)")
+            
+            # 缓存热点数据供 NIS/EDI 计算使用
+            if hot_items:
+                hot_df = pd.DataFrame([
+                    {'title': item.title, 'source': item.source, 
+                     'content': (item.content or '')[:120], 'hot': item.hot or 0}
+                    for item in hot_items
+                ])
+                self.cache.save_cached_data('hot_news_items', self.trade_date, hot_df, expire_hours=6)
         except Exception as e:
             print(f"  ⚠️ 热点聚合失败: {str(e)[:60]}")
         
@@ -853,15 +890,50 @@ class NarrativeDataEngine:
                 social_count = int(narr_hits.iloc[0].get('count', 0))
                 nv_news = min(1.0, max(nv_news, social_count / 8.0))
         
-        # NV源4: 涨停家数 (20%)
+        # NV源4: 多平台热点聚合命中 (15%) — 14个平台热搜/快讯
+        nv_hot_news = 0.0
+        hot_cached = self.cache.get_cached_data('hot_news_items', self.trade_date)
+        if hot_cached is not None and not hot_cached.empty:
+            title_col = None
+            for col in ['title', '标题']:
+                if col in hot_cached.columns:
+                    title_col = col
+                    break
+            if title_col:
+                hot_hits = 0
+                for _, row in hot_cached.iterrows():
+                    text = str(row.get(title_col, ''))
+                    for kw in keywords:
+                        if kw in text:
+                            hot_hits += 1
+                            break
+                # 热搜命中5条就很强了
+                nv_hot_news = min(1.0, hot_hits / 5.0)
+                
+                # 跨平台加分: 如果多个平台同时出现该叙事
+                if 'source' in hot_cached.columns or '来源' in hot_cached.columns:
+                    src_col = 'source' if 'source' in hot_cached.columns else '来源'
+                    hit_sources = set()
+                    for _, row in hot_cached.iterrows():
+                        text = str(row.get(title_col, ''))
+                        for kw in keywords:
+                            if kw in text:
+                                hit_sources.add(str(row.get(src_col, '')))
+                                break
+                    # 3个以上平台同时出现 → 加成
+                    if len(hit_sources) >= 3:
+                        nv_hot_news = min(1.0, nv_hot_news * 1.3)
+        
+        # NV源5: 涨停家数 (15%)
         lu_count = len(limit_up_stocks)
         nv_limit_up = min(1.0, lu_count * 0.15)
         
-        # NV融合
-        nv = (0.30 * nv_hot_rank + 
-              0.25 * nv_xueqiu + 
-              0.25 * nv_news + 
-              0.20 * nv_limit_up)
+        # NV融合 (5源: 人气榜25% + 雪球20% + 新闻/社交20% + 热点聚合20% + 涨停15%)
+        nv = (0.25 * nv_hot_rank + 
+              0.20 * nv_xueqiu + 
+              0.20 * nv_news + 
+              0.20 * nv_hot_news +
+              0.15 * nv_limit_up)
         
         # 环比加速检测: 对比昨日NV，如果增长>100%则加成
         yesterday = (datetime.strptime(self.trade_date, '%Y%m%d') - timedelta(days=1)).strftime('%Y%m%d')
@@ -941,6 +1013,7 @@ class NarrativeDataEngine:
             'nv_hot_rank': round(nv_hot_rank, 4),
             'nv_xueqiu': round(nv_xueqiu, 4),
             'nv_news': round(nv_news, 4),
+            'nv_hot_news': round(nv_hot_news, 4),
             'nv_limit_up': round(nv_limit_up, 4),
             'nv_change_ratio': round(nv_change_ratio, 4),
             'np_days': np_days,
@@ -981,16 +1054,40 @@ class NarrativeDataEngine:
         # 扩散范围: 叙事涨停占全市场涨停的比例
         scope = min(1.0, lu_count / max(total_limit_up, 1) * 5)  # ×5放大
         
-        # 扩散深度: 用雪球讨论量估算散户参与
-        xq_tweet = market_data.get('xueqiu_tweet', pd.DataFrame())
+        # 扩散深度: 多源散户参与度
         depth = 0.3  # 默认
+        
+        # 深度源1: 雪球讨论量
+        xq_tweet = market_data.get('xueqiu_tweet', pd.DataFrame())
+        depth_xq = 0.0
         if not xq_tweet.empty and match_data.get('hot_stocks'):
             xq_matches = 0
             for s in match_data.get('hot_stocks', []):
                 code = s.get('code', '')
                 if xq_tweet['股票代码'].astype(str).str.contains(code.replace('SZ','').replace('SH','')).any():
                     xq_matches += 1
-            depth = min(1.0, xq_matches * 0.15)
+            depth_xq = min(1.0, xq_matches * 0.15)
+        
+        # 深度源2: 热点聚合中非财经平台命中 (微博/头条/知乎 = 大众传播)
+        depth_mass = 0.0
+        keywords = NARRATIVE_KNOWLEDGE.get(narrative, {}).get('keywords', [])
+        hot_cached = self.cache.get_cached_data('hot_news_items', self.trade_date)
+        if hot_cached is not None and not hot_cached.empty:
+            mass_platforms = {'微博热搜', '今日头条', '知乎热榜', '百度热搜'}
+            title_col = 'title' if 'title' in hot_cached.columns else '标题'
+            src_col = 'source' if 'source' in hot_cached.columns else '来源'
+            if title_col in hot_cached.columns and src_col in hot_cached.columns:
+                mass_hits = 0
+                for _, row in hot_cached.iterrows():
+                    if str(row.get(src_col, '')) in mass_platforms:
+                        text = str(row.get(title_col, ''))
+                        for kw in keywords:
+                            if kw in text:
+                                mass_hits += 1
+                                break
+                depth_mass = min(1.0, mass_hits / 3.0)  # 大众平台3条命中=满分
+        
+        depth = max(depth, 0.6 * depth_xq + 0.4 * depth_mass) if (depth_xq > 0 or depth_mass > 0) else depth
         
         edi = 0.5 * speed + 0.3 * scope + 0.2 * depth
         
